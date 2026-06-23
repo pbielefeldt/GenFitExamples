@@ -12,6 +12,7 @@ GenFit2 is open source and can be integrated into larger frameworks or used as a
 ## Repository Structure
 
 - `GFResidualExample/`: Contains an example demonstrating how to calculate and analyze fit residuals using GenFit2.
+- `TrackResolutionExample/`: Contains an example demonstrating track simulation, reconstruction, and comparison of single-track POCA resolution versus multi-track vertex reconstruction resolution.
 - Additional folders may provide further examples for other GenFit2 features as the repository evolves.
 
 ## Getting Started
