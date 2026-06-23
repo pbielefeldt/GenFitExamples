@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 2.8)
+project(MinimalTrackResolution LANGUAGES CXX)
+
+# Find ROOT
+find_package(ROOT REQUIRED COMPONENTS Core Hist Graf)
+include(${ROOT_USE_FILE})
+
+# Find GenFit2
+find_path(GENFIT2_INCLUDE_DIR
+    NAMES AbsTrackRep.h
+    PATHS $ENV{GENFIT_INCDIR}
+    DOC "GenFit2 include directory"
+)
+
+find_library(GENFIT2_LIBRARY
+    NAMES genfit2
+    PATHS $ENV{GENFIT}
+    DOC "GenFit2 library"
+)
+if(NOT GENFIT2_INCLUDE_DIR OR NOT GENFIT2_LIBRARY)
+    message(FATAL_ERROR "Could not find GenFit2. Please ensure GENFIT and GENFIT_INCDIR are set in your environment.")
+endif()
+
+include_directories(${GENFIT2_INCLUDE_DIR})
+include_directories(${ROOT_INCLUDE_DIRS})
+
+# Minimal version
+add_executable(MinimalTrackResolution src/minimal_track_resolution.cpp)
+target_link_libraries(MinimalTrackResolution ${GENFIT2_LIBRARY} ${ROOT_LIBRARIES})
