@@ -61,7 +61,7 @@ Each fitted track gets its own `genfit::DetPlane` — through its POCA to the Z 
 
 ## Vertex Fit (per event)
 
-`vertex.h` fits one vertex per event from the fitted tracks' read-out-plane data (point, plane axes U/V, 3×3 position covariance), as a weighted least-squares common point — each track contributes the 2D constraint of its read-out plane, with the in-plane covariance `J C Jᵀ` computed via ROOT's `TMatrixDSym::Similarity`. GFRave (the standard tool) is not shipped in the current image, so this is a documented stand-in; with B ≠ 0 it is a linearized approximation around each track's POCA. For a single track the vertex degenerates to the POCA; vertex pulls are only evaluated for events with ≥ 2 **fitted** tracks. See `docs/multi-track-events.md`.
+`vertex.h` fits one vertex per event as a weighted least-squares common point of the fitted tracks — each track contributes the 2D constraint of a plane perpendicular to it, with the in-plane covariance `J C Jᵀ` computed via ROOT's `TMatrixDSym::Similarity`. The fit is **iterative** (`fitVertexIterative`): starting from the POCA-to-Z read-out planes, each fitted track is re-anchored at the current vertex estimate with `extrapolateToPoint` and the fit is repeated 3 times — this keeps the vertex unbiased in a magnetic field, where the helix deviates from a straight line away from the vertex. GFRave (the standard tool) is not shipped in the current image, so this is a documented stand-in. For a single track the vertex degenerates to the POCA; vertex pulls are only evaluated for events with ≥ 2 **fitted** tracks. See `docs/multi-track-events.md`.
 
 ## Magnetic Field
 
@@ -71,7 +71,7 @@ Each fitted track gets its own `genfit::DetPlane` — through its POCA to the Z 
 
 `plot_tracks.h` draws the tracks with ROOT and writes `tracks_cylinder.png/.pdf` plus a zoomed view `tracks_cylinder_zoom.png/.pdf` (axis range ±12 cm, set on **both** axes — for a `TMultiGraph`, X via `GetXaxis()->SetLimits`, Y via `SetMinimum`/`SetMaximum`):
 
-- every track as a polyline through its sampled true trajectory (straight for B = 0, curved for B ≠ 0), cut off after `kTrackLength = 100 cm`, hits as dots in the track's color;
+- up to 25 tracks (of all generated ones — with thousands the picture is unreadable and slow), each as a single `TGraph` polyline through its sampled true trajectory (straight for B = 0, curved for B ≠ 0), cut off after `kTrackLength = 100 cm`, hits as dots in the track's color;
 - the cylinder as a gray wireframe (two rims + longitudinal lines);
 - a manual orthographic 3D → 2D projection (ROOT's native 3D is unreliable in batch mode / containers), drawn as 2D `TGraph`s in a `TMultiGraph` that owns them.
 
@@ -79,13 +79,13 @@ Each fitted track gets its own `genfit::DetPlane` — through its POCA to the Z 
 
 Measured with `kNumEvents = 2000` (3449 tracks) in the `docker.io/pbielefeldt/genfit:02-03-00-2` image, B = 0:
 
-- 3449/3449 fits converge; 176/3449 fitted tracks do not cross the cylinder (handled gracefully); 624/3449 truth tracks exit through an end cap.
+- 3449/3449 fits converge; 2/3449 fitted tracks do not cross the cylinder (same definition as in a field: trajectory passes through the finite cylinder in either direction; handled gracefully); 624/3449 truth tracks exit through an end cap. The B = 0 seed-line exit cross-check is skipped for 531 tracks whose first smeared hit lies outside the cylinder (counted in the summary, fit unaffected).
 - Residual U/V: means −1.4e-5 ± 3.4e-4 / +5.1e-5 ± 3.5e-4 cm, RMS ≈ 0.020 cm — centered at 0 within errors (the earlier 200-event pull-V mean of 0.12 ± 0.05 was a statistical fluctuation; at 2000 events it is 0.003 ± 0.017).
 - Pull U/V: means 0.001 ± 0.017 / 0.003 ± 0.017, RMS 0.99 / 1.01 — width ≈ 1, so the fitted covariances are consistent.
 - p-value mean 0.492 (≈ 0.5, flat).
-- Vertex: 1018 vertex fits; vertex pull RMS (x/y/z) ≈ 1.0 over ~1000 multi-track events (see docs).
+- Vertex: 2000 iterative vertex fits (each fitted track re-anchored at the current vertex estimate, 3 iterations); vertex pull RMS (x/y/z) = 1.00 / 1.03 / 0.99 over 982 multi-track events (see docs).
 
-With B = 15 kGauss (1.5 T) the truth is a helix and the three-point helix seed is used: 3449/3449 fits converge, pull RMS 1.00 / 1.01, p-value mean 0.505, residual means ≈ 0 — the fit is fully consistent in the field. Vertex pull RMS (x/y/z) = 1.16 / 1.23 / 1.03: the stand-in vertex fit linearizes around each track's POCA, so its covariance is somewhat optimistic in a field (see `docs/magnetic-field.md`).
+With B = 15 kGauss (1.5 T) the truth is a helix and the three-point helix seed is used: 3449/3449 fits converge, pull RMS 1.00 / 1.01, p-value mean 0.505, residual means ≈ 0 — the fit is fully consistent in the field, and the iterative vertex fit keeps the vertex pulls at 1.00 / 1.03 / 0.99 as well (see `docs/magnetic-field.md`).
 
 ## Documentation
 

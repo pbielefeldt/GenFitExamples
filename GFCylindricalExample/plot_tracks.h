@@ -12,6 +12,7 @@
 // projection ourselves and draw everything as plain 2D TGraph objects in a
 // TMultiGraph (which owns and deletes the graphs it holds).
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -70,11 +71,14 @@ inline void addHitMarkers(TMultiGraph& mg, const std::vector<McHit>& hits,
 
 // Draw the cylinder wireframe, one polyline per track trajectory, and the
 // hits as markers. axisRange sets the +/- range of both axes in cm (use a
-// small value for a zoomed view of the target region).
+// small value for a zoomed view of the target region). At most maxTracks
+// tracks are drawn — with thousands of tracks the picture would be
+// unreadable anyway (and slow: one TGraph per trajectory, not per segment).
 inline void drawTracks(const std::vector<McTrack>& tracks,
                        const std::vector<std::vector<McPoint3D>>& trajectories,
                        const std::vector<std::vector<McHit>>& allHits,
-                       const std::string& baseName, double axisRange = 115.0) {
+                       const std::string& baseName, double axisRange = 115.0,
+                       std::size_t maxTracks = 25) {
   gROOT->SetBatch(kTRUE); // no display needed, e.g. inside a container
 
   // --- wireframe of the cylinder ---
@@ -108,17 +112,27 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
     addSegment(mg, bottom, top, cylinderColor);
   }
 
-  // --- one polyline per track, through its sampled trajectory ---
+  // --- one polyline per track: a single TGraph with all trajectory points,
+  //     drawn as a connected line ("L") ---
   const int colorWheel[] = {kBlue,        kRed,         kGreen + 2, kMagenta,
                             kOrange + 1,  kCyan + 1,    kViolet,    kAzure + 2};
   constexpr int kNumColors = sizeof(colorWheel) / sizeof(colorWheel[0]);
 
-  for (std::size_t i = 0; i < tracks.size(); ++i) {
+  const std::size_t nPlot = std::min(tracks.size(), maxTracks);
+  for (std::size_t i = 0; i < nPlot; ++i) {
     const int color = colorWheel[i % kNumColors];
     const std::vector<McPoint3D>& traj = trajectories.at(i);
-    for (std::size_t j = 1; j < traj.size(); ++j) {
-      addSegment(mg, traj[j - 1], traj[j], color);
+
+    TGraph* line = new TGraph(static_cast<int>(traj.size())); // owned by the multigraph
+    for (std::size_t j = 0; j < traj.size(); ++j) {
+      double u, v;
+      projectTo2D(traj[j].x, traj[j].y, traj[j].z, u, v);
+      line->SetPoint(static_cast<int>(j), u, v);
     }
+    line->SetLineColor(color);
+    line->SetLineWidth(2);
+    mg.Add(line, "L");
+
     addHitMarkers(mg, allHits.at(i), color);
   }
 
@@ -130,7 +144,9 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
   // on one axis and looks stretched.
   TCanvas canvas("canvas", "Tracks in the cylindrical target", 900, 900);
   mg.Draw("A");
-  mg.SetTitle(("Tracks emerging from the cylindrical target (cut at " +
+  mg.SetTitle(("Tracks emerging from the cylindrical target (showing " +
+               std::to_string(nPlot) + " of " + std::to_string(tracks.size()) +
+               " tracks, cut at " +
                std::to_string(static_cast<int>(kTrackLength)) + " cm)")
                   .c_str());
   mg.GetXaxis()->SetTitle("cm");

@@ -127,13 +127,22 @@ inline bool helixSeedFromThreeHits(
   const double pT = 3e-4 * std::abs(bFieldKGauss) * R; // GeV/c
   if (pT < 1e-3 || pT > 10.0) return false;
 
-  // Polar angle from the first->last chord: tan(theta) = dxy / |dz|.
+  // Polar angle from the first->last hit: tan(theta) = (xy arc length) / |dz|.
+  // The xy arc (R * dphi) is used, not the chord — at low pT the chord is
+  // clearly shorter than the arc and would underestimate theta and p.
   const double dz = z3 - z1;
-  const double dxy = std::hypot(x3 - x1, y3 - y1);
-  const double tanTheta = dxy / std::abs(dz);
-  const double sinTheta = tanTheta / std::sqrt(1.0 + tanTheta * tanTheta);
-  const double cosTheta =
-      ((dz >= 0.0) ? 1.0 : -1.0) / std::sqrt(1.0 + tanTheta * tanTheta);
+  const double dphi = std::atan2((x1 - cx) * (y3 - cy) - (y1 - cy) * (x3 - cx),
+                                 (x1 - cx) * (x3 - cx) + (y1 - cy) * (y3 - cy));
+  const double dxy = R * std::abs(dphi);
+  double sinTheta, cosTheta;
+  if (std::abs(dz) < 1e-12) { // motion perpendicular to z
+    sinTheta = 1.0;
+    cosTheta = 0.0;
+  } else {
+    const double tanTheta = dxy / std::abs(dz);
+    sinTheta = tanTheta / std::sqrt(1.0 + tanTheta * tanTheta);
+    cosTheta = ((dz >= 0.0) ? 1.0 : -1.0) / std::sqrt(1.0 + tanTheta * tanTheta);
+  }
   if (sinTheta < 0.02) return false; // nearly parallel to z: xy circle unconstrained
   const double p = pT / sinTheta;
 

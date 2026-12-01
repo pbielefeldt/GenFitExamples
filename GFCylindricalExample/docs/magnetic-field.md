@@ -20,7 +20,7 @@
 | pull U mean / RMS | +0.001 / 0.992 | −0.011 / 0.997 |
 | pull V mean / RMS | +0.003 / 1.014 | −0.003 / 1.011 |
 | p-value mean (expect ≈ 0.5) | 0.492 | 0.505 |
-| vertex pull RMS (x/y/z) | 1.01 / 1.03 / 0.99 | 1.16 / 1.23 / 1.03 |
-| fitted tracks not crossing cylinder | 176 | 3 |
+| vertex pull RMS (x/y/z) | 1.00 / 1.03 / 0.99 | 1.00 / 1.03 / 0.99 |
+| fitted tracks not crossing cylinder | 2 | 3 |
 
-**Interpretation:** with a proper helix truth and helix seed, the track pulls stay at width ≈ 1 and centered at 0 in the field too — the fitted covariances remain consistent, and q/p is actually measured. The residual RMS grows slightly (0.020 → 0.025–0.028 cm), as expected for curved tracks. The vertex pulls in x/y widen to ≈ 1.2 at 1.5 T: with B ≠ 0 the stand-in vertex fit is a linearization around each track's POCA (the helix is only locally straight there), so its covariance is optimistic — a documented limitation of the stand-in, not of the track fits (GFRave would do the full helix-aware vertex fit once the image ships it).
+**Interpretation:** with a proper helix truth and helix seed, the track pulls stay at width ≈ 1 and centered at 0 in the field too — the fitted covariances remain consistent, and q/p is actually measured. The residual RMS grows slightly (0.020 → 0.025–0.028 cm), as expected for curved tracks. The vertex fit is **iterative** (see docs/multi-track-events.md): each fitted track is re-anchored at the current vertex estimate with `extrapolateToPoint` and the fit repeated 3 times, so the helix's deviation from a straight line at the vertex no longer biases it — vertex pulls stay at ≈ 1 in the field as well. "Fitted tracks not crossing the cylinder" uses the same definition at B = 0 and B ≠ 0 (trajectory passes through the finite cylinder in either direction: analytic both-roots check vs state stepping).

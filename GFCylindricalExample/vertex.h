@@ -19,10 +19,14 @@
 
 #include <vector>
 
+#include <DetPlane.h>
+#include <Exception.h>
+#include <MeasuredStateOnPlane.h>
 #include <TMatrixD.h>
 #include <TMatrixDSym.h>
 #include <TVectorD.h>
 #include <TVector3.h>
+#include <Track.h>
 
 // Result of a vertex fit: position and 3x3 covariance.
 struct VertexFitResult {
@@ -98,6 +102,64 @@ inline VertexFitResult fitVertexSimple(const std::vector<TVector3>& points,
     for (int c = 0; c < 3; ++c) result.cov(r, c) = cov(r, c);
   result.valid = true;
   return result;
+}
+
+// Iterative vertex fit. The one-shot fitVertexSimple anchors each track at
+// its POCA to the Z axis; with a magnetic field the true vertex can be many
+// cm away from that POCA, where the helix's deviation from a straight line
+// is no longer negligible. The usual fix: iterate — extrapolate each fitted
+// track to the current vertex estimate (extrapolateToPoint), take the point,
+// the plane perpendicular to the track there, and the position covariance,
+// and fit again. 2-3 iterations converge.
+//
+// fittedTracks, pts0/us0/vs0/covs0 must be aligned: entry k is the fitted
+// track k and its initial (POCA-based) read-out plane data. If an
+// extrapolation throws for a track, its previous constraint is kept.
+inline VertexFitResult fitVertexIterative(
+    std::vector<genfit::Track>& fittedTracks,
+    const std::vector<TVector3>& pts0,
+    const std::vector<TVector3>& us0,
+    const std::vector<TVector3>& vs0,
+    const std::vector<TMatrixDSym>& covs0) {
+  constexpr int kVertexIterations = 3;
+  VertexFitResult vtx = fitVertexSimple(pts0, us0, vs0, covs0);
+  for (int iter = 0; iter < kVertexIterations; ++iter) {
+    if (!vtx.valid || fittedTracks.size() < 2) break;
+
+    std::vector<TVector3> pts, us, vs;
+    std::vector<TMatrixDSym> covs;
+    for (std::size_t k = 0; k < fittedTracks.size(); ++k) {
+      genfit::AbsTrackRep* rep = fittedTracks[k].getTrackRep(0);
+      try {
+        genfit::MeasuredStateOnPlane st = fittedTracks[k].getFittedState();
+        rep->extrapolateToPoint(st, vtx.position); // POCA to the current vertex estimate
+        const TVector3 pos = rep->getPos(st);
+        const TVector3 dir = rep->getDir(st);
+        // read-out plane at that point: perpendicular to the track there
+        // (built explicitly — the plane extrapolateToPoint leaves the state
+        // on is not necessarily this one)
+        const genfit::SharedPlanePtr plane(new genfit::DetPlane(pos, dir));
+        const TMatrixDSym cov6 = rep->get6DCov(st);
+        TMatrixDSym cov3(3);
+        for (int r = 0; r < 3; ++r)
+          for (int c = 0; c < 3; ++c) cov3(r, c) = cov6(r, c);
+        pts.push_back(pos);
+        us.push_back(plane->getU());
+        vs.push_back(plane->getV());
+        covs.push_back(cov3);
+      } catch (genfit::Exception&) {
+        // keep the previous (POCA-based) constraint for this track
+        pts.push_back(pts0[k]);
+        us.push_back(us0[k]);
+        vs.push_back(vs0[k]);
+        covs.push_back(covs0[k]);
+      }
+    }
+    const VertexFitResult vtx2 = fitVertexSimple(pts, us, vs, covs);
+    if (!vtx2.valid) break;
+    vtx = vtx2;
+  }
+  return vtx;
 }
 
 #endif // GFCYLINDRICAL_EXAMPLE_VERTEX_H

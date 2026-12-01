@@ -133,6 +133,9 @@ struct TrackResult {
   bool fitConverged = false;  // Kalman fit converged
   bool hasReadoutPlane = false; // fitted state could be extrapolated to the POCA
   bool crossesCylinder = true;  // fitted central trajectory crosses the finite cylinder
+  bool seedCrossCheckSkipped = false; // seed line misses the cylinder (B = 0 cross-check)
+  bool seedCrossCheckFailed = false;  // GenFit disagreed/threw in the exit cross-check
+  bool residualException = false;     // residualAtPlane threw (track excluded)
   double truthExitPath = -1.0;  // forward exit path length of the truth, cm
   bool truthExitEndCap = false; // truth exits through a flat end (not lateral)
   double pVal = 0.0;
@@ -146,8 +149,12 @@ struct TrackResult {
 };
 
 // Generate the hits for one truth track, fit them with GenFit, and evaluate
-// the read-out plane residual/pull and the cylinder-crossing check.
-TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear) {
+// the read-out plane residual/pull and the cylinder-crossing check. If
+// fittedTrackOut is given and the fit converged with a read-out plane, the
+// fitted genfit::Track is moved into it (needed for the iterative vertex
+// fit, which re-extrapolates the fitted tracks to the vertex estimate).
+TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
+                         genfit::Track* fittedTrackOut = nullptr) {
   TrackResult res;
   res.truth = t;
 
@@ -224,8 +231,8 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear) {
     if (seedExit.pathLength < 0.0) {
       // The smeared seed can lie slightly outside the cylinder and point
       // outward — then the seed line has no forward exit and the cross-check
-      // is skipped for this track (not an error).
-      std::cout << "seed line does not cross the cylinder, exit cross-check skipped\n";
+      // is skipped for this track (not an error; counted in the summary).
+      res.seedCrossCheckSkipped = true;
     } else {
       const TVector3 exitPos(seedExit.point.x, seedExit.point.y, seedExit.point.z);
       const genfit::SharedPlanePtr exitPlane(new genfit::DetPlane(exitPos, seedDir));
@@ -255,8 +262,9 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear) {
           return res;
         }
       } catch (genfit::Exception& e) {
-        std::cout << "warning: GenFit exit cross-check failed (" << e.what()
-                  << "), fit continues\n";
+        // A failure of this test of GenFit is reported and counted, but must
+        // NOT stop the fit.
+        res.seedCrossCheckFailed = true;
       }
     }
   }
@@ -299,12 +307,19 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear) {
   seedStateAt(truthRep, truthState, TVector3(t.origin.x, t.origin.y, t.origin.z),
               TVector3(t.direction.x * t.momMag, t.direction.y * t.momMag,
                        t.direction.z * t.momMag));
-  const PlaneResidual rres =
-      residualAtPlane(fitted, readoutPlane, truthState, rep, truthRep);
-  res.resU = rres.u;
-  res.resV = rres.v;
-  res.pullU = pullU(fitted, rres.u);
-  res.pullV = pullV(fitted, rres.v);
+  try {
+    const PlaneResidual rres =
+        residualAtPlane(fitted, readoutPlane, truthState, rep, truthRep);
+    res.resU = rres.u;
+    res.resV = rres.v;
+    res.pullU = pullU(fitted, rres.u);
+    res.pullV = pullV(fitted, rres.v);
+  } catch (genfit::Exception&) {
+    // extrapolateToPlane can throw; exclude the track instead of dying
+    res.residualException = true;
+    res.hasReadoutPlane = false;
+    return res;
+  }
 
   // Vertex-fit input: point, plane axes and 3x3 position covariance at the
   // read-out plane.
@@ -318,18 +333,24 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear) {
   for (int r = 0; r < 3; ++r)
     for (int c = 0; c < 3; ++c) res.cov3(r, c) = cov6(r, c);
 
-  // Does the fitted central trajectory cross the finite cylinder? With the
-  // fit uncertainty it might not — a valid outcome, not an error. For B = 0
-  // the fitted trajectory is the straight line through the POCA (analytic
-  // check); for B != 0 step the fitted state (helixCrossesCylinder).
+  // Does the fitted central trajectory cross the finite cylinder at all (in
+  // either direction)? With the fit uncertainty it might not — a valid
+  // outcome, not an error. The definition is the same with and without a
+  // field: for B = 0 the fitted trajectory is the straight line through the
+  // POCA (analytic check, both directions); for B != 0 step the fitted state
+  // (helixCrossesCylinder).
   if (kBFieldZKGauss == 0.0) {
     const McTrack fittedLine{McPoint3D{poca.X(), poca.Y(), poca.Z()},
                              McPoint3D{fdir.X(), fdir.Y(), fdir.Z()}};
-    res.crossesCylinder = exitFromCylinder(fittedLine).pathLength >= 0.0;
+    res.crossesCylinder = lineCrossesFiniteCylinder(fittedLine);
   } else {
     res.crossesCylinder = helixCrossesCylinder(rep, fitted, kTrackLength);
   }
 
+  // Hand the fitted track out for the iterative vertex fit (if requested).
+  if (fittedTrackOut != nullptr) {
+    *fittedTrackOut = std::move(gfTrack);
+  }
   return res;
 }
 
@@ -374,6 +395,9 @@ int main() {
   int numFitsConverged = 0;
   int numNoCylinderCrossing = 0;
   int numEndCapExits = 0;
+  int numSeedCrossCheckSkipped = 0;
+  int numSeedCrossCheckFailed = 0;
+  int numResidualExceptions = 0;
   std::vector<double> residualsU, residualsV; // at the read-out planes, cm
   std::vector<double> pullsU, pullsV;         // residual / sigma_fit
   std::vector<double> pValues;               // FitStatus::getPVal(), flat in [0,1]
@@ -386,15 +410,18 @@ int main() {
     // One shared vertex per event: all tracks emerge from this point.
     const McPoint3D vertex = randomVertexInCylinder(rngTruth);
 
-    // Per-event storage of the fitted tracks' read-out plane data, for the
-    // vertex fit: point, plane axes, 3x3 position covariance.
+    // Per-event storage for the vertex fit: the fitted genfit::Tracks (for
+    // the iterative re-anchoring) and their initial POCA read-out plane
+    // data (point, plane axes, 3x3 position covariance).
+    std::vector<genfit::Track> evFitted;
     std::vector<TVector3> evPoints, evU, evV;
     std::vector<TMatrixDSym> evCovs;
     int nConverged = 0;
 
     for (int i = 0; i < nTracks; ++i) {
       const McTrack t = randomTrackFromVertex(vertex, rngTruth);
-      const TrackResult res = processTrack(t, rngSmear);
+      genfit::Track fittedTrack;
+      const TrackResult res = processTrack(t, rngSmear, &fittedTrack);
       tracks.push_back(res.truth);
       trajectories.push_back(res.trajectory);
       allHits.push_back(res.hits);
@@ -406,6 +433,9 @@ int main() {
       if (res.truthExitEndCap) {
         ++numEndCapExits;
       }
+      if (res.seedCrossCheckSkipped) ++numSeedCrossCheckSkipped;
+      if (res.seedCrossCheckFailed) ++numSeedCrossCheckFailed;
+      if (res.residualException) ++numResidualExceptions;
       if (!res.fitConverged) {
         std::cout << "event " << ev << " track " << i << ": fit did not converge\n";
         continue;
@@ -422,6 +452,7 @@ int main() {
         if (!res.crossesCylinder) {
           ++numNoCylinderCrossing;
         }
+        evFitted.push_back(std::move(fittedTrack));
         evPoints.push_back(res.point);
         evU.push_back(res.axisU);
         evV.push_back(res.axisV);
@@ -429,13 +460,14 @@ int main() {
       }
     }
 
-    // Vertex fit for this event from the fitted tracks' read-out plane data
-    // (see vertex.h; GFRave is not available in the current image). The
-    // vertex residual/pull is taken with respect to the true vertex.
+    // Vertex fit for this event: iterative, re-anchoring each fitted track at
+    // the current vertex estimate (see vertex.h; GFRave is not available in
+    // the current image). The vertex residual/pull is taken with respect to
+    // the true vertex.
     std::cout << "event " << ev << ": " << nTracks << " tracks, " << nConverged
               << " fits converged";
     if (!evPoints.empty()) {
-      const VertexFitResult vtx = fitVertexSimple(evPoints, evU, evV, evCovs);
+      const VertexFitResult vtx = fitVertexIterative(evFitted, evPoints, evU, evV, evCovs);
       if (vtx.valid) {
         ++numVertexFits;
         const TVector3 trueVertex(vertex.x, vertex.y, vertex.z);
@@ -466,7 +498,12 @@ int main() {
   std::cout << "\nTracks total: " << numTracksTotal
             << ", fits converged: " << numFitsConverged << " / " << numTracksTotal
             << ", fitted tracks not crossing the cylinder: " << numNoCylinderCrossing
-            << ", truth exits through end caps: " << numEndCapExits << "\n";
+            << ", truth exits through end caps: " << numEndCapExits << "\n"
+            << "Seed-line exit cross-check (B = 0 only): skipped for "
+            << numSeedCrossCheckSkipped << " tracks (seed first hit outside the"
+            << " cylinder, pointing outward), GenFit disagreement/exception for "
+            << numSeedCrossCheckFailed << ", residualAtPlane exceptions: "
+            << numResidualExceptions << "\n";
 
   // Histogram the residuals and pulls at the read-out planes. Expectations
   // (see residuals.h): residuals centered at 0 and not skewed; pulls centered

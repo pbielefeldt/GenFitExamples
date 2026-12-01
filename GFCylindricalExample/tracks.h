@@ -161,4 +161,36 @@ inline CylinderExit exitFromCylinder(const McTrack& t) {
   return exit;
 }
 
+// Does a straight line pass through the finite cylinder at all (in either
+// direction)? Same semantics as the helix check used for B != 0
+// (helixCrossesCylinder in the main file), so that "fitted track crosses the
+// cylinder" means the same thing with and without a field: consider both
+// roots of the lateral-surface equation and both end caps, any sign of the
+// path length, and keep the crossings that lie on the *finite* cylinder.
+inline bool lineCrossesFiniteCylinder(const McTrack& t) {
+  const double a = t.direction.x * t.direction.x + t.direction.y * t.direction.y;
+  const double b =
+      2.0 * (t.origin.x * t.direction.x + t.origin.y * t.direction.y);
+  const double c =
+      t.origin.x * t.origin.x + t.origin.y * t.origin.y - kCylinderRadius * kCylinderRadius;
+  if (a > 1e-12) { // line not parallel to the Z axis
+    const double disc = b * b - 4.0 * a * c;
+    if (disc >= 0.0) {
+      const double sq = std::sqrt(disc);
+      for (const double s : {(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)}) {
+        const double z = t.origin.z + s * t.direction.z;
+        if (std::abs(z) <= kCylinderHalfLength + 1e-9) return true;
+      }
+    }
+  }
+  for (const double capZ : {-kCylinderHalfLength, kCylinderHalfLength}) {
+    if (std::abs(t.direction.z) < 1e-12) continue;
+    const double s = (capZ - t.origin.z) / t.direction.z;
+    const double x = t.origin.x + s * t.direction.x;
+    const double y = t.origin.y + s * t.direction.y;
+    if (x * x + y * y <= kCylinderRadius * kCylinderRadius + 1e-9) return true;
+  }
+  return false;
+}
+
 #endif // GFCYLINDRICAL_EXAMPLE_TRACKS_H

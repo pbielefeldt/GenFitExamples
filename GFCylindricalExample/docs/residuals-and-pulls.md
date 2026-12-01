@@ -10,7 +10,7 @@
 
 **Measured** (2000 events, 3449 tracks, B = 0, `genfit:02-03-00-2` image):
 
-- 3449/3449 fits converge; 176/3449 fitted tracks do not cross the cylinder (handled gracefully).
+- 3449/3449 fits converge; 2/3449 fitted tracks do not cross the cylinder (handled gracefully).
 - Residual U: mean −1.4e-5 ± 3.4e-4 cm, RMS 0.020 cm. Residual V: mean +5.1e-5 ± 3.5e-4 cm, RMS 0.021 cm.
 - Pull U: mean +0.001 ± 0.017, RMS 0.992. Pull V: mean +0.003 ± 0.017, RMS 1.014.
 - p-value mean: 0.492.
