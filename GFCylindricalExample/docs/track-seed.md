@@ -3,7 +3,7 @@
 **Decision:** the GenFit track is seeded from the *measurements only*, never from the Monte-Carlo truth — a test seeded from the exact truth cannot reveal seeding or convergence problems.
 
 - `makeSmearedMeasurements` (fit_tracks.h) turns the hits into smeared `genfit::SpacepointMeasurement`s (Gaussian, `kHitResolution = 0.1 cm` per coordinate, diagonal covariance).
-- `makeGenFitTrackFromHits` (genfit_tracks.h) builds the seed:
+- `makeSeedFromHits` (genfit_tracks.h) builds the seed:
   - **B = 0:** a straight line through the **first and last smeared hit**.
   - **B ≠ 0:** a **three-point helix seed** (`helixSeedFromThreeHits`) through the first/middle/last smeared hit. The xy projection of a helix in a z-aligned field is a circle; its radius gives `pT [GeV/c] = 3e-4 * B [kGauss] * R [cm]`, the rotation sense of the three points gives the **charge hypothesis** (for B along +z a positive charge circulates clockwise seen from +z), and the xy **arc length** `R·Δφ` between first and last hit (not the chord, which underestimates at low pT) together with Δz gives the polar angle. The seed momentum is the helix tangent at the first hit. Note the first→last chord is *not* the tangent at the first hit, so the straight-line seed would be a poor start in a field.
   - If the three points are (nearly) collinear, or the implied curvature is extreme (R < 1 cm, pT outside [1e-3, 10] GeV/c, sinθ < 0.02), the seed falls back to the straight line. **Accepted limitation:** we assume the curvature is not so large that the three-point seed becomes useless.

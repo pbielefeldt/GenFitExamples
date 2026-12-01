@@ -7,8 +7,8 @@
 //
 // An McTrack holds the track parameters at the emergence point (origin,
 // direction, momentum magnitude, charge). The true trajectory is obtained
-// by propagating these with GenFit's own propagator (makeTruthGenFitTrack in
-// genfit_tracks.h): a straight line for B = 0, a helix for B != 0.
+// by propagating these with GenFit's own propagator (see genfit_tracks.h):
+// a straight line for B = 0, a helix for B != 0.
 //
 // Simplifications accepted for this simplified test (deliberately ignored):
 //  - Beam geometry: the target is thought of as illuminated by a beam, but
@@ -22,9 +22,9 @@
 #include <cmath>
 #include <random>
 
-#include "cylindrical_geometry.h"
+#include <TVector3.h>
 
-// McPoint3D (x, y, z in cm) comes from cylindrical_geometry.h.
+#include "cylindrical_geometry.h"
 
 // Length of the generated/drawn track segments in cm. This is a property of
 // the simulated tracks (and hits), not of the plot; plot_tracks.h only uses it.
@@ -44,8 +44,8 @@ inline int randomNumTracksPerEvent(std::mt19937& rng) {
 // vector), a momentum magnitude in GeV/c and a charge (+-1). With B = 0 the
 // charge has no effect; with B != 0 it sets the rotation sense of the helix.
 struct McTrack {
-  McPoint3D origin;
-  McPoint3D direction;
+  TVector3 origin;
+  TVector3 direction; // unit vector
   double momMag = 1.0; // GeV/c
   int charge = +1;
 };
@@ -54,7 +54,7 @@ struct McTrack {
 // equally likely). This is done by sampling cos(theta) uniformly in
 // [-1, 1] and the azimuthal angle phi uniformly in [0, 2*pi), which gives a
 // uniform distribution over the full solid angle.
-inline McPoint3D randomDirection4Pi(std::mt19937& rng) {
+inline TVector3 randomDirection4Pi(std::mt19937& rng) {
   std::uniform_real_distribution<double> cosThetaDist(-1.0, 1.0);
   std::uniform_real_distribution<double> phiDist(0.0, 2.0 * kPi);
 
@@ -62,7 +62,7 @@ inline McPoint3D randomDirection4Pi(std::mt19937& rng) {
   const double sinTheta = std::sqrt(1.0 - cosTheta * cosTheta);
   const double phi = phiDist(rng);
 
-  return McPoint3D{sinTheta * std::cos(phi), sinTheta * std::sin(phi), cosTheta};
+  return TVector3(sinTheta * std::cos(phi), sinTheta * std::sin(phi), cosTheta);
 }
 
 // Momentum magnitude range for generated tracks, in GeV/c.
@@ -70,7 +70,7 @@ constexpr double kMomMin = 0.5;
 constexpr double kMomMax = 2.0;
 
 // Draw a random vertex point, uniform in the cylinder volume.
-inline McPoint3D randomVertexInCylinder(std::mt19937& rng) {
+inline TVector3 randomVertexInCylinder(std::mt19937& rng) {
   return randomPointInCylinderVolume(rng);
 }
 
@@ -80,7 +80,7 @@ inline McPoint3D randomVertexInCylinder(std::mt19937& rng) {
 // Caveat: assuming uncorrelated random momenta and charges for the products
 // of one collision is inherently unphysical — this is a simplification for
 // the test setup, not a physics model.
-inline McTrack randomTrackFromVertex(const McPoint3D& vertex,
+inline McTrack randomTrackFromVertex(const TVector3& vertex,
                                      std::mt19937& rng) {
   std::uniform_real_distribution<double> momDist(kMomMin, kMomMax);
   std::uniform_real_distribution<double> u(0.0, 1.0);
@@ -90,7 +90,7 @@ inline McTrack randomTrackFromVertex(const McPoint3D& vertex,
 
 // The surface of the finite cylinder that a straight track leaves through.
 struct CylinderExit {
-  McPoint3D point;    // exit point in lab coordinates (cm)
+  TVector3 point;     // exit point in lab coordinates (cm)
   double pathLength;  // distance from the origin to the exit point (cm, >= 0)
   bool throughEndCap; // true: flat end at |z| = kCylinderHalfLength,
                       // false: lateral surface at radius kCylinderRadius
@@ -113,26 +113,24 @@ struct CylinderExit {
 // track with some uncertainty), so both roots of the lateral-surface
 // equation are considered.
 // If no forward crossing exists (the line misses the cylinder completely),
-// pathLength stays negative. For Monte-Carlo tracks this is an error; for
-// fitted tracks it simply means "does not cross the cylinder" and must be
-// handled gracefully by the caller.
+// pathLength stays negative.
 inline CylinderExit exitFromCylinder(const McTrack& t) {
-  CylinderExit exit{{0.0, 0.0, 0.0}, -1.0, false};
+  CylinderExit exit{TVector3(0.0, 0.0, 0.0), -1.0, false};
 
   // Candidate crossings with the lateral surface: solve
   // |r0 + s*dr|^2 = R^2 for s > 0 (both roots if the origin is outside).
-  const double a = t.direction.x * t.direction.x + t.direction.y * t.direction.y;
+  const double a = t.direction.X() * t.direction.X() + t.direction.Y() * t.direction.Y();
   const double b =
-      2.0 * (t.origin.x * t.direction.x + t.origin.y * t.direction.y);
+      2.0 * (t.origin.X() * t.direction.X() + t.origin.Y() * t.direction.Y());
   const double c =
-      t.origin.x * t.origin.x + t.origin.y * t.origin.y - kCylinderRadius * kCylinderRadius;
+      t.origin.X() * t.origin.X() + t.origin.Y() * t.origin.Y() - kCylinderRadius * kCylinderRadius;
   if (a > 1e-12) { // track not parallel to the Z axis
     const double disc = b * b - 4.0 * a * c;
     if (disc >= 0.0) {
       const double sq = std::sqrt(disc);
       for (const double s : {(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)}) {
         if (s <= 1e-12) continue; // forward crossings only
-        const double z = t.origin.z + s * t.direction.z;
+        const double z = t.origin.Z() + s * t.direction.Z();
         if (std::abs(z) <= kCylinderHalfLength + 1e-9 && // within finite length
             (exit.pathLength < 0.0 || s < exit.pathLength)) {
           exit.pathLength = s;
@@ -144,11 +142,11 @@ inline CylinderExit exitFromCylinder(const McTrack& t) {
 
   // Candidate crossings with the flat ends at z = +-kCylinderHalfLength.
   for (const double capZ : {-kCylinderHalfLength, kCylinderHalfLength}) {
-    if (std::abs(t.direction.z) < 1e-12) continue;
-    const double s = (capZ - t.origin.z) / t.direction.z;
+    if (std::abs(t.direction.Z()) < 1e-12) continue;
+    const double s = (capZ - t.origin.Z()) / t.direction.Z();
     if (s <= 1e-12) continue; // forward only
-    const double x = t.origin.x + s * t.direction.x;
-    const double y = t.origin.y + s * t.direction.y;
+    const double x = t.origin.X() + s * t.direction.X();
+    const double y = t.origin.Y() + s * t.direction.Y();
     if (x * x + y * y <= kCylinderRadius * kCylinderRadius + 1e-9 && // within the disk
         (exit.pathLength < 0.0 || s < exit.pathLength)) {
       exit.pathLength = s;
@@ -157,9 +155,7 @@ inline CylinderExit exitFromCylinder(const McTrack& t) {
   }
 
   if (exit.pathLength >= 0.0) {
-    exit.point = McPoint3D{t.origin.x + exit.pathLength * t.direction.x,
-                           t.origin.y + exit.pathLength * t.direction.y,
-                           t.origin.z + exit.pathLength * t.direction.z};
+    exit.point = t.origin + exit.pathLength * t.direction;
   }
   return exit;
 }
@@ -171,26 +167,26 @@ inline CylinderExit exitFromCylinder(const McTrack& t) {
 // roots of the lateral-surface equation and both end caps, any sign of the
 // path length, and keep the crossings that lie on the *finite* cylinder.
 inline bool lineCrossesFiniteCylinder(const McTrack& t) {
-  const double a = t.direction.x * t.direction.x + t.direction.y * t.direction.y;
+  const double a = t.direction.X() * t.direction.X() + t.direction.Y() * t.direction.Y();
   const double b =
-      2.0 * (t.origin.x * t.direction.x + t.origin.y * t.direction.y);
+      2.0 * (t.origin.X() * t.direction.X() + t.origin.Y() * t.direction.Y());
   const double c =
-      t.origin.x * t.origin.x + t.origin.y * t.origin.y - kCylinderRadius * kCylinderRadius;
+      t.origin.X() * t.origin.X() + t.origin.Y() * t.origin.Y() - kCylinderRadius * kCylinderRadius;
   if (a > 1e-12) { // line not parallel to the Z axis
     const double disc = b * b - 4.0 * a * c;
     if (disc >= 0.0) {
       const double sq = std::sqrt(disc);
       for (const double s : {(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)}) {
-        const double z = t.origin.z + s * t.direction.z;
+        const double z = t.origin.Z() + s * t.direction.Z();
         if (std::abs(z) <= kCylinderHalfLength + 1e-9) return true;
       }
     }
   }
   for (const double capZ : {-kCylinderHalfLength, kCylinderHalfLength}) {
-    if (std::abs(t.direction.z) < 1e-12) continue;
-    const double s = (capZ - t.origin.z) / t.direction.z;
-    const double x = t.origin.x + s * t.direction.x;
-    const double y = t.origin.y + s * t.direction.y;
+    if (std::abs(t.direction.Z()) < 1e-12) continue;
+    const double s = (capZ - t.origin.Z()) / t.direction.Z();
+    const double x = t.origin.X() + s * t.direction.X();
+    const double y = t.origin.Y() + s * t.direction.Y();
     if (x * x + y * y <= kCylinderRadius * kCylinderRadius + 1e-9) return true;
   }
   return false;

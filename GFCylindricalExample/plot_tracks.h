@@ -2,10 +2,10 @@
 #define GFCYLINDRICAL_EXAMPLE_PLOT_TRACKS_H
 
 // Visualization of the generated tracks with ROOT: the cylindrical target is
-// drawn as a wireframe (two rims + longitudinal lines), every track as a
-// polyline through its sampled true trajectory (straight for B = 0, curved
-// for B != 0), and the hits as dots in the track's color. The canvas is
-// saved as <baseName>.png and <baseName>.pdf.
+// drawn as a wireframe (two rims + longitudinal lines), every plotted track
+// as a single TGraph polyline through its sampled true trajectory (straight
+// for B = 0, curved for B != 0), and the hits as dots in the track's color.
+// The canvas is saved as <baseName>.png and <baseName>.pdf.
 //
 // ROOT's native 3D rendering is unreliable in batch mode (e.g. inside a
 // container without a display), so we do a simple orthographic 3D -> 2D
@@ -22,10 +22,16 @@
 #include <TGraph.h>
 #include <TMultiGraph.h>
 #include <TROOT.h>
+#include <TVector3.h>
 
 #include "cylindrical_geometry.h"
 #include "hits.h"
 #include "tracks.h"
+
+// At most this many tracks are drawn — with thousands of tracks the picture
+// would be unreadable anyway (and slow). The main file stores trajectories
+// and hits only for the first kMaxTracksToPlot tracks.
+constexpr std::size_t kMaxTracksToPlot = 25;
 
 // Viewing angles of the orthographic projection (in radians).
 constexpr double kViewTheta = 60.0 * kPi / 180.0; // elevation
@@ -33,25 +39,10 @@ constexpr double kViewPhi = -60.0 * kPi / 180.0;  // azimuth
 
 // Orthographic projection of a 3D point onto the 2D canvas:
 // rotate by phi around the Z axis, then tilt by theta around the new X axis.
-inline void projectTo2D(double x, double y, double z, double& u, double& v) {
-  u = -x * std::sin(kViewPhi) + y * std::cos(kViewPhi);
-  v = -x * std::cos(kViewPhi) * std::sin(kViewTheta) -
-      y * std::sin(kViewPhi) * std::sin(kViewTheta) + z * std::cos(kViewTheta);
-}
-
-// Add one straight segment (from a to b) to the multigraph, in the given color.
-inline void addSegment(TMultiGraph& mg, const McPoint3D& a, const McPoint3D& b,
-                       int color) {
-  double u0, v0, u1, v1;
-  projectTo2D(a.x, a.y, a.z, u0, v0);
-  projectTo2D(b.x, b.y, b.z, u1, v1);
-
-  TGraph* segment = new TGraph(2); // owned by the multigraph
-  segment->SetPoint(0, u0, v0);
-  segment->SetPoint(1, u1, v1);
-  segment->SetLineColor(color);
-  segment->SetLineWidth(2);
-  mg.Add(segment, "L");
+inline void projectTo2D(const TVector3& p, double& u, double& v) {
+  u = -p.X() * std::sin(kViewPhi) + p.Y() * std::cos(kViewPhi);
+  v = -p.X() * std::cos(kViewPhi) * std::sin(kViewTheta) -
+      p.Y() * std::sin(kViewPhi) * std::sin(kViewTheta) + p.Z() * std::cos(kViewTheta);
 }
 
 // Add the hits as dot markers to the multigraph, in the given color.
@@ -60,7 +51,7 @@ inline void addHitMarkers(TMultiGraph& mg, const std::vector<McHit>& hits,
   TGraph* hitGraph = new TGraph(static_cast<int>(hits.size())); // owned by the multigraph
   for (std::size_t j = 0; j < hits.size(); ++j) {
     double u, v;
-    projectTo2D(hits[j].position.x, hits[j].position.y, hits[j].position.z, u, v);
+    projectTo2D(hits[j].position, u, v);
     hitGraph->SetPoint(static_cast<int>(j), u, v);
   }
   hitGraph->SetMarkerColor(color);
@@ -71,45 +62,49 @@ inline void addHitMarkers(TMultiGraph& mg, const std::vector<McHit>& hits,
 
 // Draw the cylinder wireframe, one polyline per track trajectory, and the
 // hits as markers. axisRange sets the +/- range of both axes in cm (use a
-// small value for a zoomed view of the target region). At most maxTracks
-// tracks are drawn — with thousands of tracks the picture would be
-// unreadable anyway (and slow: one TGraph per trajectory, not per segment).
+// small value for a zoomed view of the target region). Only the first
+// trajectories.size() entries (at most kMaxTracksToPlot) are drawn.
 inline void drawTracks(const std::vector<McTrack>& tracks,
-                       const std::vector<std::vector<McPoint3D>>& trajectories,
+                       const std::vector<std::vector<TVector3>>& trajectories,
                        const std::vector<std::vector<McHit>>& allHits,
-                       const std::string& baseName, double axisRange = 115.0,
-                       std::size_t maxTracks = 25) {
+                       const std::string& baseName, double axisRange = 115.0) {
   gROOT->SetBatch(kTRUE); // no display needed, e.g. inside a container
 
-  // --- wireframe of the cylinder ---
-  constexpr int kRimSegments = 64;      // segments per rim circle
-  constexpr int kLongitudinalLines = 8; // lines connecting the two rims
+  TMultiGraph mg;
   const int cylinderColor = kGray + 2;
 
-  TMultiGraph mg;
-
-  // Top and bottom rim circles.
+  // --- wireframe of the cylinder: one TGraph per rim circle plus one for
+  //     all longitudinal lines ---
+  constexpr int kRimSegments = 64;      // segments per rim circle
+  constexpr int kLongitudinalLines = 8; // lines connecting the two rims
   for (const double z : {-kCylinderHalfLength, kCylinderHalfLength}) {
-    McPoint3D previous{0.0, 0.0, z};
+    TGraph* rim = new TGraph(kRimSegments + 1); // owned by the multigraph
     for (int i = 0; i <= kRimSegments; ++i) {
       const double phi = 2.0 * kPi * i / kRimSegments;
-      const McPoint3D current{kCylinderRadius * std::cos(phi),
-                              kCylinderRadius * std::sin(phi), z};
-      if (i > 0) {
-        addSegment(mg, previous, current, cylinderColor);
-      }
-      previous = current;
+      double u, v;
+      projectTo2D(TVector3(kCylinderRadius * std::cos(phi),
+                           kCylinderRadius * std::sin(phi), z), u, v);
+      rim->SetPoint(i, u, v);
     }
+    rim->SetLineColor(cylinderColor);
+    rim->SetLineWidth(1);
+    mg.Add(rim, "L");
   }
-
-  // Longitudinal lines connecting the rims.
-  for (int k = 0; k < kLongitudinalLines; ++k) {
-    const double phi = 2.0 * kPi * k / kLongitudinalLines;
-    const McPoint3D bottom{kCylinderRadius * std::cos(phi),
-                           kCylinderRadius * std::sin(phi), -kCylinderHalfLength};
-    const McPoint3D top{kCylinderRadius * std::cos(phi),
-                        kCylinderRadius * std::sin(phi), kCylinderHalfLength};
-    addSegment(mg, bottom, top, cylinderColor);
+  {
+    TGraph* longi = new TGraph(2 * kLongitudinalLines); // owned by the multigraph
+    for (int k = 0; k < kLongitudinalLines; ++k) {
+      const double phi = 2.0 * kPi * k / kLongitudinalLines;
+      double u, v;
+      projectTo2D(TVector3(kCylinderRadius * std::cos(phi),
+                           kCylinderRadius * std::sin(phi), -kCylinderHalfLength), u, v);
+      longi->SetPoint(2 * k, u, v);
+      projectTo2D(TVector3(kCylinderRadius * std::cos(phi),
+                           kCylinderRadius * std::sin(phi), kCylinderHalfLength), u, v);
+      longi->SetPoint(2 * k + 1, u, v);
+    }
+    longi->SetLineColor(cylinderColor);
+    longi->SetLineWidth(1);
+    mg.Add(longi, "L");
   }
 
   // --- one polyline per track: a single TGraph with all trajectory points,
@@ -118,15 +113,15 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
                             kOrange + 1,  kCyan + 1,    kViolet,    kAzure + 2};
   constexpr int kNumColors = sizeof(colorWheel) / sizeof(colorWheel[0]);
 
-  const std::size_t nPlot = std::min(tracks.size(), maxTracks);
+  const std::size_t nPlot = std::min(tracks.size(), kMaxTracksToPlot);
   for (std::size_t i = 0; i < nPlot; ++i) {
     const int color = colorWheel[i % kNumColors];
-    const std::vector<McPoint3D>& traj = trajectories.at(i);
+    const std::vector<TVector3>& traj = trajectories.at(i);
 
     TGraph* line = new TGraph(static_cast<int>(traj.size())); // owned by the multigraph
     for (std::size_t j = 0; j < traj.size(); ++j) {
       double u, v;
-      projectTo2D(traj[j].x, traj[j].y, traj[j].z, u, v);
+      projectTo2D(traj[j], u, v);
       line->SetPoint(static_cast<int>(j), u, v);
     }
     line->SetLineColor(color);
@@ -145,8 +140,7 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
   TCanvas canvas("canvas", "Tracks in the cylindrical target", 900, 900);
   mg.Draw("A");
   mg.SetTitle(("Tracks emerging from the cylindrical target (showing " +
-               std::to_string(nPlot) + " of " + std::to_string(tracks.size()) +
-               " tracks, cut at " +
+               std::to_string(nPlot) + " tracks, cut at " +
                std::to_string(static_cast<int>(kTrackLength)) + " cm)")
                   .c_str());
   mg.GetXaxis()->SetTitle("cm");

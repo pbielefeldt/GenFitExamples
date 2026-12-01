@@ -20,7 +20,7 @@ x^2 + y^2 <= kCylinderRadius^2
 -kCylinderHalfLength <= z <= +kCylinderHalfLength
 ```
 
-Because both values are `constexpr`, changing the geometry means changing exactly two lines. The header also provides random point samplers used for the emergence vertices: `randomPointOnCylinderSurface(rng)` (uniform on the curved surface) and `randomPointInCylinderVolume(rng)` (uniform in the volume, radius sampled as `R * sqrt(u)`).
+Because both values are `constexpr`, changing the geometry means changing exactly two lines. The header also provides `randomPointInCylinderVolume(rng)`, the sampler used for the emergence vertices (uniform in the volume, radius sampled as `R * sqrt(u)`). Positions are `TVector3`, GenFit's native vector type.
 
 ## Events and Track Generation
 
@@ -30,7 +30,7 @@ Because both values are `constexpr`, changing the geometry means changing exactl
 - momentum magnitude uniform in [0.5, 2.0] GeV/c,
 - charge ±1 (50/50).
 
-An `McTrack` stores the parameters at the vertex (origin, direction, `momMag`, `charge`). The **true trajectory** is not stored: it is obtained by propagating the truth with GenFit's own Runge-Kutta propagator (`makeTruthGenFitTrack`, genfit_tracks.h) — a straight line for B = 0, a helix for B ≠ 0.
+An `McTrack` stores the parameters at the vertex (origin and direction as `TVector3`, `momMag`, `charge`). The **true trajectory** is not stored: it is obtained by propagating the truth with a stack `RKTrackRep` and GenFit's own propagator (`seedTruthState`, genfit_tracks.h) — a straight line for B = 0, a helix for B ≠ 0.
 
 **Accepted simplifications** (documented in `tracks.h`, deliberately ignored for this simplified test):
 

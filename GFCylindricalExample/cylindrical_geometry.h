@@ -9,10 +9,13 @@
 //     -kCylinderHalfLength <= z <= +kCylinderHalfLength
 //
 // Tracks are supposed to emerge from this cylinder (e.g. from a target or
-// luminous region inside it). All lengths are given in centimeters.
+// luminous region inside it). All lengths are given in centimeters; positions
+// are TVector3 (ROOT), GenFit2's native vector type.
 
 #include <cmath>
 #include <random>
+
+#include <TVector3.h>
 
 // Pi (M_PI is not standard C++).
 constexpr double kPi = 3.14159265358979323846;
@@ -24,32 +27,10 @@ constexpr double kCylinderRadius = 4.0;
 // The full length of the cylinder is therefore 2 * kCylinderHalfLength.
 constexpr double kCylinderHalfLength = 8.0;
 
-// A simple 3D point in lab coordinates (x, y, z), in cm.
-struct McPoint3D {
-  double x;
-  double y;
-  double z;
-};
-
-// Draw a random point uniformly distributed on the lateral (curved) surface
-// of the cylinder. The azimuthal angle phi is uniform in [0, 2*pi) and the
-// z coordinate is uniform in [-kCylinderHalfLength, +kCylinderHalfLength].
-inline McPoint3D randomPointOnCylinderSurface(std::mt19937& rng) {
-  std::uniform_real_distribution<double> phiDist(0.0, 2.0 * kPi);
-  std::uniform_real_distribution<double> zDist(-kCylinderHalfLength,
-                                                kCylinderHalfLength);
-
-  const double phi = phiDist(rng);
-  const double z = zDist(rng);
-
-  return McPoint3D{kCylinderRadius * std::cos(phi),
-                 kCylinderRadius * std::sin(phi), z};
-}
-
 // Draw a random point uniformly distributed inside the cylinder volume.
 // The radius is sampled as kCylinderRadius * sqrt(u) with u uniform in
 // [0, 1] so that the point density is uniform over the cross section.
-inline McPoint3D randomPointInCylinderVolume(std::mt19937& rng) {
+inline TVector3 randomPointInCylinderVolume(std::mt19937& rng) {
   std::uniform_real_distribution<double> phiDist(0.0, 2.0 * kPi);
   std::uniform_real_distribution<double> uDist(0.0, 1.0);
   std::uniform_real_distribution<double> zDist(-kCylinderHalfLength,
@@ -59,7 +40,7 @@ inline McPoint3D randomPointInCylinderVolume(std::mt19937& rng) {
   const double r = kCylinderRadius * std::sqrt(uDist(rng));
   const double z = zDist(rng);
 
-  return McPoint3D{r * std::cos(phi), r * std::sin(phi), z};
+  return TVector3(r * std::cos(phi), r * std::sin(phi), z);
 }
 
 #endif // GFCYLINDRICAL_EXAMPLE_CYLINDRICAL_GEOMETRY_H

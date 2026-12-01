@@ -8,17 +8,19 @@
 // the hit positions would instead come from the intersection of the track
 // with detector layers.)
 //
-// The hit positions are obtained by propagating the truth GenFit state with
-// the same propagator (and the same magnetic field) that the fitter uses —
-// so with B != 0 the hits lie on the true helix, not on a straight line.
-// This mirrors what GenFit's own MeasurementCreator does in its tests.
+// The hit positions are obtained by propagating the truth with a stack
+// RKTrackRep — the same propagator (and the same magnetic field) that the
+// fitter uses — so with B != 0 the hits lie on the true helix, not on a
+// straight line. This mirrors what GenFit's own MeasurementCreator does in
+// its tests. The spacing is part of the truth generation, so the caller
+// passes the truth RNG, not the smearing RNG.
 
 #include <random>
 #include <vector>
 
 #include <Exception.h>
+#include <RKTrackRep.h>
 #include <StateOnPlane.h>
-#include <TVector3.h>
 
 #include "genfit_tracks.h"
 #include "tracks.h"
@@ -30,23 +32,20 @@ constexpr double kHitSpacingMax = 1.5;
 // A hit: a position on the true trajectory and the path length from the
 // track origin along that trajectory.
 struct McHit {
-  McPoint3D position;
+  TVector3 position;
   double pathLength; // arc length from the track origin, in cm
 };
 
 // Place hits along the true trajectory of the track: advance the truth
-// GenFit state by a random spacing uniform in [kHitSpacingMin,
-// kHitSpacingMax] cm until maxPathLength is reached. The last hit lies at
-// most maxPathLength from the origin.
+// state by a random spacing uniform in [kHitSpacingMin, kHitSpacingMax] cm
+// until maxPathLength is reached. The last hit lies at most maxPathLength
+// from the origin.
 inline std::vector<McHit> makeHitsAlongTrack(const McTrack& t,
                                              double maxPathLength,
                                              std::mt19937& rng) {
-  genfit::Track truthTrack = makeTruthGenFitTrack(t);
-  genfit::AbsTrackRep* rep = truthTrack.getTrackRep(0);
-  genfit::StateOnPlane state(rep);
-  seedStateAt(rep, state, TVector3(t.origin.x, t.origin.y, t.origin.z),
-              TVector3(t.direction.x * t.momMag, t.direction.y * t.momMag,
-                       t.direction.z * t.momMag));
+  genfit::RKTrackRep rep(pdgFromCharge(t.charge), +1); // stack rep, global field
+  genfit::StateOnPlane state(&rep);
+  seedTruthState(&rep, state, t);
 
   std::uniform_real_distribution<double> spacingDist(kHitSpacingMin,
                                                      kHitSpacingMax);
@@ -59,10 +58,9 @@ inline std::vector<McHit> makeHitsAlongTrack(const McTrack& t,
       if (d + spacing > maxPathLength) {
         break;
       }
-      rep->extrapolateBy(state, spacing); // step along the true trajectory
+      rep.extrapolateBy(state, spacing); // step along the true trajectory
       d += spacing;
-      const TVector3 p = rep->getPos(state);
-      hits.push_back(McHit{McPoint3D{p.X(), p.Y(), p.Z()}, d});
+      hits.push_back(McHit{rep.getPos(state), d});
     }
   } catch (genfit::Exception&) {
     // keep the hits collected so far

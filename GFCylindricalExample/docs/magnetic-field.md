@@ -4,7 +4,7 @@
 
 **What B ≠ 0 changes (all implemented, all using the same GenFit propagator for truth and fit):**
 
-- The **Monte-Carlo truth is a helix**: `makeTruthGenFitTrack` (genfit_tracks.h) seeds an `RKTrackRep` with the true charge and momentum at the vertex; hits are placed on it by stepping with `extrapolateBy` (hits.h), and the plotted trajectory by `sampleTruthTrajectory`.
+- The **Monte-Carlo truth is a helix**: a stack `RKTrackRep` is seeded with the true charge and momentum at the vertex (`seedTruthState`, genfit_tracks.h); hits are placed on it by stepping with `extrapolateBy` (hits.h), and the plotted trajectory by `sampleTruthTrajectory`.
 - The **seed is a three-point helix fit** (first/middle/last smeared hit) with a charge hypothesis from the rotation sense — see docs/track-seed.md.
 - The **residual/pull** are unchanged in definition (read-out plane, 5D u/v) and now compare helix to helix.
 - The truth exit from the finite cylinder and the fitted-trajectory crossing check: analytic for B = 0, stepping the GenFit state for B ≠ 0.

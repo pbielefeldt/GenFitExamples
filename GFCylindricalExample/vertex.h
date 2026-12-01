@@ -22,6 +22,7 @@
 // covariance, zero variance along the track) — callers should treat that as
 // "no vertex", not as a vertex fit.
 
+#include <memory>
 #include <vector>
 
 #include <DetPlane.h>
@@ -85,7 +86,7 @@ inline VertexFitResult fitVertexSimple(const std::vector<TVector3>& points,
     cov2.Similarity(J); // now 2x2: J C J^T
     double det2 = 0.0;
     TMatrixDSym cov2inv = cov2;
-    cov2inv.Invert(&det2);
+    cov2inv.Invert(&det2); // invert the symmetric 2x2
     if (det2 == 0.0) return result;
 
     // A += J^T cov2^-1 J  and  b += J^T cov2^-1 y,  y = (u.p, v.p)
@@ -121,7 +122,7 @@ inline VertexFitResult fitVertexSimple(const std::vector<TVector3>& points,
 // track k and its initial (POCA-based) read-out plane data. If an
 // extrapolation throws for a track, its previous constraint is kept.
 inline VertexFitResult fitVertexIterative(
-    std::vector<genfit::Track>& fittedTracks,
+    std::vector<std::unique_ptr<genfit::Track>>& fittedTracks,
     const std::vector<TVector3>& pts0,
     const std::vector<TVector3>& us0,
     const std::vector<TVector3>& vs0,
@@ -134,9 +135,9 @@ inline VertexFitResult fitVertexIterative(
     std::vector<TVector3> pts, us, vs;
     std::vector<TMatrixDSym> covs;
     for (std::size_t k = 0; k < fittedTracks.size(); ++k) {
-      genfit::AbsTrackRep* rep = fittedTracks[k].getTrackRep(0);
+      genfit::AbsTrackRep* rep = fittedTracks[k]->getTrackRep(0);
       try {
-        genfit::MeasuredStateOnPlane st = fittedTracks[k].getFittedState();
+        genfit::MeasuredStateOnPlane st = fittedTracks[k]->getFittedState();
         rep->extrapolateToPoint(st, vtx.position); // POCA to the current vertex estimate
         const TVector3 pos = rep->getPos(st);
         const TVector3 dir = rep->getDir(st);

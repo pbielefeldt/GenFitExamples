@@ -34,9 +34,9 @@ inline std::vector<genfit::SpacepointMeasurement*> makeSmearedMeasurements(
   measurements.reserve(hits.size());
   for (std::size_t i = 0; i < hits.size(); ++i) {
     TVectorD coords(3);
-    coords[0] = hits[i].position.x + noise(rng);
-    coords[1] = hits[i].position.y + noise(rng);
-    coords[2] = hits[i].position.z + noise(rng);
+    coords[0] = hits[i].position.X() + noise(rng);
+    coords[1] = hits[i].position.Y() + noise(rng);
+    coords[2] = hits[i].position.Z() + noise(rng);
 
     TMatrixDSym cov(3);
     cov(0, 0) = kHitResolution * kHitResolution;

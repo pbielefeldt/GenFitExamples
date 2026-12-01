@@ -17,11 +17,12 @@
 // truth is histogrammed there, and a per-event vertex fit (vertex.h,
 // iterative) is compared to the true vertex.
 //
-// Command line: --events N (default 2000), --bfield B (kGauss, default 0).
+// Command line: --events N (default 2000), --bfield B in kGauss (default 0).
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -101,27 +102,24 @@ inline bool helixCrossesCylinder(const genfit::AbsTrackRep* rep,
 }
 
 // Forward exit of a truth track from the finite cylinder for B != 0, found
-// by stepping the truth state (coarse 0.5 cm steps — only used for the
+// by stepping a stack truth rep (coarse 0.5 cm steps — only used for the
 // sanity check and the lateral/end-cap count, not for precision).
 inline CylinderExit truthExitFromHelix(const McTrack& t, double maxPath = 500.0) {
-  genfit::Track truthTrack = makeTruthGenFitTrack(t);
-  genfit::AbsTrackRep* rep = truthTrack.getTrackRep(0);
-  genfit::StateOnPlane state(rep);
-  seedStateAt(rep, state, TVector3(t.origin.x, t.origin.y, t.origin.z),
-              TVector3(t.direction.x * t.momMag, t.direction.y * t.momMag,
-                       t.direction.z * t.momMag));
+  genfit::RKTrackRep rep(pdgFromCharge(t.charge), +1);
+  genfit::StateOnPlane state(&rep);
+  seedTruthState(&rep, state, t);
 
-  CylinderExit exit{{0.0, 0.0, 0.0}, -1.0, false};
+  CylinderExit exit{TVector3(0.0, 0.0, 0.0), -1.0, false};
   try {
     for (double d = 0.0; d <= maxPath; d += 0.5) {
-      if (d > 0.0) rep->extrapolateBy(state, 0.5);
-      const TVector3 p = rep->getPos(state);
+      if (d > 0.0) rep.extrapolateBy(state, 0.5);
+      const TVector3 p = rep.getPos(state);
       const double r = std::hypot(p.X(), p.Y());
       if (r > kCylinderRadius + 1e-6 || std::abs(p.Z()) > kCylinderHalfLength + 1e-6) {
         exit.pathLength = d;
         exit.throughEndCap =
             std::abs(p.Z()) > kCylinderHalfLength + 1e-6 && r <= kCylinderRadius + 1e-6;
-        exit.point = McPoint3D{p.X(), p.Y(), p.Z()};
+        exit.point = p;
         break;
       }
     }
@@ -134,18 +132,16 @@ inline CylinderExit truthExitFromHelix(const McTrack& t, double maxPath = 500.0)
 // Result of processing one Monte-Carlo track: truth, hits, trajectory, fit.
 struct TrackResult {
   McTrack truth;
-  std::vector<McHit> hits;
-  std::vector<McPoint3D> trajectory;
+  std::vector<McHit> hits;        // only filled if keepForPlot
+  std::vector<TVector3> trajectory; // only filled if keepForPlot
   bool truthOk = true;        // truth sanity checks passed
   bool fitConverged = false;  // Kalman fit converged
   bool hasReadoutPlane = false; // fitted state could be extrapolated to the POCA
   bool crossesCylinder = true;  // fitted central trajectory crosses the finite cylinder
-  bool residualException = false;     // residualAtPlane threw (track excluded)
+  bool residualException = false; // residualAtPlane threw (track excluded)
   double truthExitPath = -1.0;  // forward exit path length of the truth, cm
   bool truthExitEndCap = false; // truth exits through a flat end (not lateral)
   double pVal = 0.0;
-  double chi2 = 0.0;
-  int ndf = 0;
   double resU = 0.0, resV = 0.0;   // residual at the read-out plane, cm
   double pullU = 0.0, pullV = 0.0; // residual / sigma_fit
   // Vertex-fit input at the read-out plane (only if hasReadoutPlane):
@@ -154,41 +150,44 @@ struct TrackResult {
 };
 
 // Generate the hits for one truth track, fit them with GenFit, and evaluate
-// the read-out plane residual/pull and the cylinder-crossing check. If
-// fittedTrackOut is given and the fit converged with a read-out plane, the
-// fitted genfit::Track is moved into it (needed for the iterative vertex
-// fit, which re-extrapolates the fitted tracks to the vertex estimate).
-TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
-                         genfit::Track* fittedTrackOut = nullptr) {
+// the read-out plane residual/pull and the cylinder-crossing check.
+// keepForPlot: store hits/trajectory in the result (only needed for the
+// first kMaxTracksToPlot tracks). If fittedTrackOut is given and the fit
+// converged with a read-out plane, the fitted genfit::Track is moved into
+// it (needed for the iterative vertex fit, which re-extrapolates the fitted
+// tracks to the vertex estimate; genfit::Track has no move constructor, so
+// the pointer is moved instead of the track).
+TrackResult processTrack(const McTrack& t, std::mt19937& rngTruth,
+                         std::mt19937& rngSmear, bool keepForPlot,
+                         std::unique_ptr<genfit::Track>* fittedTrackOut = nullptr) {
   TrackResult res;
   res.truth = t;
 
   // Sanity checks: the origin must lie inside the cylinder and the direction
   // must be a unit vector.
-  const double r0 = std::hypot(t.origin.x, t.origin.y);
-  const double dirLength =
-      std::sqrt(t.direction.x * t.direction.x + t.direction.y * t.direction.y +
-                t.direction.z * t.direction.z);
+  const double r0 = std::hypot(t.origin.X(), t.origin.Y());
   if (r0 > kCylinderRadius + 1e-9 ||
-      std::abs(t.origin.z) > kCylinderHalfLength + 1e-9 ||
-      std::abs(dirLength - 1.0) > 1e-9) {
+      std::abs(t.origin.Z()) > kCylinderHalfLength + 1e-9 ||
+      std::abs(t.direction.Mag() - 1.0) > 1e-9) {
     std::cerr << "ERROR: generated track is inconsistent with the geometry!\n";
     res.truthOk = false;
     return res;
   }
 
   // Hits on the true trajectory (straight for B = 0, helix for B != 0) and a
-  // densely sampled trajectory for the plot.
-  res.hits = makeHitsAlongTrack(t, kTrackLength, rngSmear);
-  res.trajectory = sampleTruthTrajectory(t, kTrackLength, 1.0);
+  // densely sampled trajectory for the plot. The hit spacing is part of the
+  // truth generation, so it draws from rngTruth; only the smearing uses
+  // rngSmear.
+  res.hits = makeHitsAlongTrack(t, kTrackLength, rngTruth);
+  if (keepForPlot) {
+    res.trajectory = sampleTruthTrajectory(t, kTrackLength, 1.0);
+  }
 
   // Sanity check: path lengths increase, stay within kTrackLength, and the
   // chord origin->hit never exceeds the arc length (true for any curve).
   double prevD = 0.0;
   for (const McHit& h : res.hits) {
-    const double chord = std::hypot(h.position.x - t.origin.x,
-                                    h.position.y - t.origin.y,
-                                    h.position.z - t.origin.z);
+    const double chord = (h.position - t.origin).Mag();
     if (h.pathLength <= prevD || h.pathLength > kTrackLength + 1e-9 ||
         chord > h.pathLength + 1e-6) {
       std::cerr << "ERROR: hit is not on the truth trajectory!\n";
@@ -196,6 +195,14 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
       return res;
     }
     prevD = h.pathLength;
+  }
+
+  // No hits -> nothing to fit (cannot happen with the default spacing and
+  // kTrackLength, but guard the measurements.front()/back() calls below).
+  if (res.hits.empty()) {
+    std::cerr << "ERROR: hit generation produced no hits!\n";
+    res.truthOk = false;
+    return res;
   }
 
   // Truth exit from the finite cylinder (sanity: must exist; classified
@@ -211,33 +218,33 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   res.truthExitPath = truthExit.pathLength;
   res.truthExitEndCap = truthExit.throughEndCap;
 
-  // No hits -> nothing to fit (cannot happen with the default spacing and
-  // kTrackLength, but guard the measurements.front()/back() calls below).
-  if (res.hits.empty()) {
-    res.truthOk = false;
-    std::cerr << "ERROR: hit generation produced no hits!\n";
-    return res;
-  }
-
   // Turn the hits into smeared GenFit measurements, build the GenFit track
   // seeded from the hits only (NOT from the MC truth), and hand the
   // measurements to the track right away (it takes ownership — this way
   // they cannot leak if a later step is skipped).
   std::vector<genfit::SpacepointMeasurement*> measurements =
       makeSmearedMeasurements(res.hits, rngSmear);
-  genfit::Track gfTrack = makeGenFitTrackFromHits(measurements, gBFieldZKGauss);
-  insertMeasurementsAsPoints(gfTrack, measurements);
-  genfit::AbsTrackRep* rep = gfTrack.getTrackRep(0);
+  int pdg;
+  TVector3 posSeed, momSeed;
+  makeSeedFromHits(measurements, gBFieldZKGauss, pdg, posSeed, momSeed);
+  // +1: propagate along the momentum direction.
+  std::unique_ptr<genfit::Track> gfTrack(
+      new genfit::Track(new genfit::RKTrackRep(pdg, +1), posSeed, momSeed));
+  // Loose covariance seed (the fitter needs one; extrapolation does not).
+  // Must be big enough not to bias the fit.
+  TMatrixDSym covSeed(6);
+  covSeed(0, 0) = 1.0;   covSeed(1, 1) = 1.0;   covSeed(2, 2) = 1.0;   // 1 cm
+  covSeed(3, 3) = 1.0;   covSeed(4, 4) = 1.0;   covSeed(5, 5) = 1.0;   // (1 GeV/c)^2
+  gfTrack->setCovSeed(covSeed);
+  insertMeasurementsAsPoints(*gfTrack, measurements);
+  genfit::AbsTrackRep* rep = gfTrack->getTrackRep(0);
 
   // Fit the GenFit track (Runge-Kutta rep) to the smeared measurements.
-  if (!fitTrack(gfTrack)) {
+  if (!fitTrack(*gfTrack)) {
     return res; // fit did not converge — counted by the caller
   }
   res.fitConverged = true;
-  const genfit::FitStatus* status = gfTrack.getFitStatus();
-  res.pVal = status->getPVal();
-  res.chi2 = status->getChi2();
-  res.ndf = status->getNdf();
+  res.pVal = gfTrack->getFitStatus()->getPVal();
 
   // Per-track read-out plane: perpendicular to the fitted track at its POCA
   // to the Z (beam) axis, using only reconstructed information.
@@ -250,7 +257,7 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   // is ill-defined and can lie far outside the target; the plane is still
   // well-defined (perpendicular to the fitted track), only its anchor point
   // is poorly constrained.
-  genfit::MeasuredStateOnPlane fitted = gfTrack.getFittedState();
+  genfit::MeasuredStateOnPlane fitted = gfTrack->getFittedState();
   try {
     rep->extrapolateToLine(fitted, TVector3(0., 0., 0.), TVector3(0., 0., 1.));
   } catch (genfit::Exception&) {
@@ -265,15 +272,12 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   // extrapolated onto the plane; pulls from the fitted 5D covariance
   // (residuals.h). Keep the full MeasuredStateOnPlane — slicing to
   // StateOnPlane would drop the covariance.
-  genfit::Track truthGf = makeTruthGenFitTrack(t);
-  genfit::AbsTrackRep* truthRep = truthGf.getTrackRep(0);
-  genfit::StateOnPlane truthState(truthRep);
-  seedStateAt(truthRep, truthState, TVector3(t.origin.x, t.origin.y, t.origin.z),
-              TVector3(t.direction.x * t.momMag, t.direction.y * t.momMag,
-                       t.direction.z * t.momMag));
+  genfit::RKTrackRep truthRep(pdgFromCharge(t.charge), +1); // stack rep
+  genfit::StateOnPlane truthState(&truthRep);
+  seedTruthState(&truthRep, truthState, t);
   try {
     const PlaneResidual rres =
-        residualAtPlane(fitted, readoutPlane, truthState, rep, truthRep);
+        residualAtPlane(fitted, readoutPlane, truthState, rep, &truthRep);
     res.resU = rres.u;
     res.resV = rres.v;
     res.pullU = pullU(fitted, rres.u);
@@ -304,14 +308,14 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   // POCA (analytic check, both directions); for B != 0 step the fitted state
   // (helixCrossesCylinder).
   if (gBFieldZKGauss == 0.0) {
-    const McTrack fittedLine{McPoint3D{poca.X(), poca.Y(), poca.Z()},
-                             McPoint3D{fdir.X(), fdir.Y(), fdir.Z()}};
+    const McTrack fittedLine{poca, fdir, 1.0, +1};
     res.crossesCylinder = lineCrossesFiniteCylinder(fittedLine);
   } else {
     res.crossesCylinder = helixCrossesCylinder(rep, fitted, kTrackLength);
   }
 
-  // Hand the fitted track out for the iterative vertex fit (if requested).
+  // Hand the fitted track out for the iterative vertex fit (if requested) —
+  // move the unique_ptr, not the track (genfit::Track has no move ctor).
   if (fittedTrackOut != nullptr) {
     *fittedTrackOut = std::move(gfTrack);
   }
@@ -350,9 +354,9 @@ int main(int argc, char** argv) {
   genfit::MaterialEffects::getInstance()->init(new genfit::TGeoMaterialInterface());
   genfit::MaterialEffects::getInstance()->setNoEffects(true);
 
-  // Two separate random engines: one for the truth generation, one for the
-  // hit smearing. Sharing one engine would make the generated tracks depend
-  // on kHitResolution / the number of hits.
+  // Two separate random engines: one for the truth generation (including the
+  // hit spacings), one for the hit smearing. Sharing one engine would make
+  // the generated tracks depend on kHitResolution / the number of hits.
   std::mt19937 rngTruth(42);
   std::mt19937 rngSmear(1234);
 
@@ -365,8 +369,9 @@ int main(int argc, char** argv) {
 
   std::cout << gNumEvents << " events, in cm (momenta in GeV/c):\n";
 
+  // Plot data: only the first kMaxTracksToPlot tracks are stored/drawn.
   std::vector<McTrack> tracks;
-  std::vector<std::vector<McPoint3D>> trajectories;
+  std::vector<std::vector<TVector3>> trajectories;
   std::vector<std::vector<McHit>> allHits;
   int numTracksTotal = 0;
   int numFitsConverged = 0;
@@ -382,28 +387,31 @@ int main(int argc, char** argv) {
   std::vector<double> pValues;
   std::vector<double> vtxPullsX, vtxPullsY, vtxPullsZ; // vertex pulls per axis
   int numVertexFits = 0;
-  int numVtxPulls = 0;
 
   for (int ev = 0; ev < gNumEvents; ++ev) {
     const int nTracks = randomNumTracksPerEvent(rngTruth);
     // One shared vertex per event: all tracks emerge from this point.
-    const McPoint3D vertex = randomVertexInCylinder(rngTruth);
+    const TVector3 vertex = randomVertexInCylinder(rngTruth);
 
     // Per-event storage for the vertex fit: the fitted genfit::Tracks (for
     // the iterative re-anchoring) and their initial POCA read-out plane
     // data (point, plane axes, 3x3 position covariance).
-    std::vector<genfit::Track> evFitted;
+    std::vector<std::unique_ptr<genfit::Track>> evFitted;
     std::vector<TVector3> evPoints, evU, evV;
     std::vector<TMatrixDSym> evCovs;
     int nConverged = 0;
 
     for (int i = 0; i < nTracks; ++i) {
       const McTrack t = randomTrackFromVertex(vertex, rngTruth);
-      genfit::Track fittedTrack;
-      const TrackResult res = processTrack(t, rngSmear, &fittedTrack);
-      tracks.push_back(res.truth);
-      trajectories.push_back(res.trajectory);
-      allHits.push_back(res.hits);
+      const bool keepForPlot = tracks.size() < kMaxTracksToPlot;
+      std::unique_ptr<genfit::Track> fittedTrack;
+      const TrackResult res =
+          processTrack(t, rngTruth, rngSmear, keepForPlot, &fittedTrack);
+      if (keepForPlot) {
+        tracks.push_back(res.truth);
+        trajectories.push_back(res.trajectory);
+        allHits.push_back(res.hits);
+      }
       ++numTracksTotal;
 
       if (!res.truthOk) {
@@ -446,8 +454,7 @@ int main(int argc, char** argv) {
     if (!evPoints.empty()) {
       const VertexFitResult vtx = fitVertexIterative(evFitted, evPoints, evU, evV, evCovs);
       if (vtx.valid) {
-        const TVector3 trueVertex(vertex.x, vertex.y, vertex.z);
-        const TVector3 vres = vtx.position - trueVertex;
+        const TVector3 vres = vtx.position - vertex;
         // Vertex fits/pulls only for events with >= 2 FITTED tracks: a
         // one-track "vertex" is just the POCA to the Z axis, whose covariance
         // is rank 2 (zero variance along the track) and which does not
@@ -461,7 +468,6 @@ int main(int argc, char** argv) {
           vtxPullsX.push_back(pullX);
           vtxPullsY.push_back(pullY);
           vtxPullsZ.push_back(pullZ);
-          ++numVtxPulls;
           std::cout << ", vertex residual (" << vres.X() << ", " << vres.Y() << ", "
                     << vres.Z() << ") cm, pulls (" << pullX << ", " << pullY << ", "
                     << pullZ << ")";
@@ -505,10 +511,6 @@ int main(int argc, char** argv) {
     hVtxPullY.Fill(vtxPullsY[k]);
     hVtxPullZ.Fill(vtxPullsZ[k]);
   }
-
-  double pValMean = 0.0;
-  for (const double p : pValues) pValMean += p;
-  if (!pValues.empty()) pValMean /= pValues.size();
 
   std::cout << "Residual U: mean " << hResU.GetMean() << " +- " << hResU.GetMeanError()
             << " cm, RMS " << hResU.GetRMS() << " cm, entries " << hResU.GetEntries() << "\n"
@@ -575,9 +577,10 @@ int main(int argc, char** argv) {
   }
   std::cout << "Wrote residuals, pulls, pvalues and vertex_pulls .png/.pdf\n";
 
-  // Visualize the tracks: polylines through the sampled true trajectories
-  // (cut off after kTrackLength cm), hits as markers, and a wireframe of the
-  // cylindrical target. A second, zoomed plot shows the target region.
+  // Visualize the (up to kMaxTracksToPlot) stored tracks: polylines through
+  // the sampled true trajectories (cut off after kTrackLength cm), hits as
+  // markers, and a wireframe of the cylindrical target. A second, zoomed
+  // plot shows the target region.
   drawTracks(tracks, trajectories, allHits, "tracks_cylinder");
   drawTracks(tracks, trajectories, allHits, "tracks_cylinder_zoom", 12.0);
   std::cout << "Wrote visualization to tracks_cylinder.png / tracks_cylinder.pdf\n"
