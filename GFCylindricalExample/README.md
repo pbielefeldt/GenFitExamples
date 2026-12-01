@@ -72,11 +72,17 @@ Each fitted track gets its own `genfit::DetPlane`, perpendicular to the fitted t
 
 A reconstructed track carries an uncertainty, so its central line may not cross the finite cylinder at all (e.g. a nearly tangent track whose fitted POCA lies slightly outside). This is handled gracefully: the fitted line is tested with `exitFromCylinder`, a negative path length is reported as "does NOT cross the cylinder" (counted in the summary), and failed extrapolations are caught as `genfit::Exception` — neither aborts the program.
 
-## Residual Test
+## Residual and Pull Test
 
-`residuals.h` defines the residual at the per-track read-out plane: the fitted position at the plane minus the truth line's intersection with the same plane, projected onto the plane's U and V axes (two 1D residuals per track). Reasoning, documented in the header: the hit smearing is symmetric Gaussian noise and the fit is unbiased, so both residual distributions should be centered at 0 and not skewed.
+`residuals.h` defines the residual at the per-track read-out plane: the fitted position at the plane minus the truth line's intersection with the same plane, projected onto the plane's U and V axes (two 1D residuals per track). Reasoning, documented in the header: the hit smearing is symmetric Gaussian noise and the fit is unbiased, so both residual distributions should be centered at 0 and not skewed. Residuals alone do not validate the covariance, so the **pull** (residual / fitted position uncertainty projected onto the same axis, from the full `MeasuredStateOnPlane` covariance) is histogrammed too — it should be centered at 0 with width 1 — and the fit p-value (`FitStatus::getPVal()`, flat in [0,1], mean ≈ 0.5) is printed.
 
-With `kNumEvents = 200` (chosen for statistics) the program fills two histograms (`residuals.png` / `residuals.pdf`, gitignored) and prints mean/RMS. Verified: 348 tracks, all fits converge, residual means ≈ 0 (−0.0001 cm / −0.0014 cm), RMS ≈ 0.02–0.04 cm, histograms peaked at 0 and symmetric.
+With `kNumEvents = 200` (a run setting in main, chosen for statistics) the program writes `residuals.png/.pdf` and `pulls.png/.pdf` (gitignored) and prints mean/RMS. Verified: 325 tracks, all fits converge, residual means ≈ 0, RMS ≈ 0.02–0.05 cm; pull RMS ≈ 0.95–0.96; p-value mean ≈ 0.48; 12 fitted tracks do not cross the cylinder (handled gracefully).
+
+## Fit Seed, Magnetic Field, and Random Engines
+
+- The fit is seeded **from the measurements only**, never from the MC truth (a truth-seeded test cannot show seeding/convergence problems): `makeSmearedMeasurements` smears the hits (`kHitResolution = 0.1 cm` Gaussian per coordinate), and `makeGenFitTrackFromHits` seeds a straight line through the first and last smeared hit with a loose diagonal covariance seed.
+- `kBFieldZ` (run setting in main, **default 0 T**) sets a uniform field along Z via `genfit::ConstField`. Set it non-zero to test the effect on residuals/pulls; note the MC truth is straight lines, so with B ≠ 0 the truth is no longer exact and the exit cross-check is skipped. With B = 0 the hits carry no q/p information and the fitted momentum must not be read as physics. Measured: B = 0 → pull RMS 1.006/1.003, pVal mean 0.498; B = 1.5 T → 325/325 converge, pull RMS 1.005/1.003, pVal mean 0.512, residual U RMS grows 0.021 → 0.032 cm as expected.
+- Two separate `std::mt19937` engines: one for truth generation, one for hit smearing, so changing the smearing does not change the generated tracks.
 
 ## Visualization
 

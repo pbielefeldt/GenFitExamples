@@ -35,6 +35,7 @@ message(STATUS "GenFit include dir: ${GENFIT2_INCLUDE_DIR}")
 message(STATUS "GenFit library: ${GENFIT2_LIBRARY}")
 
 add_executable(GFCylindricalExample GFCylindricalExample.cpp)
+target_compile_options(GFCylindricalExample PRIVATE -Wall -Wextra)
 target_include_directories(GFCylindricalExample PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${GENFIT2_INCLUDE_DIR}

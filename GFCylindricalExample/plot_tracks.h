@@ -121,14 +121,17 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
   }
 
   // Draw everything on a square 2D canvas (equal axis ranges, so the
-  // projection is not squashed).
+  // projection is not squashed). Note: for a TMultiGraph the range must be
+  // set on both axes explicitly — SetMinimum/SetMaximum only affect Y.
   TCanvas canvas("canvas", "Tracks in the cylindrical target", 900, 900);
   mg.Draw("A");
-  mg.SetTitle("Tracks emerging from the cylindrical target (cut at 100 cm)");
+  mg.SetTitle(("Tracks emerging from the cylindrical target (cut at " +
+               std::to_string(static_cast<int>(kTrackLength)) + " cm)")
+                  .c_str());
   mg.GetXaxis()->SetTitle("cm");
   mg.GetYaxis()->SetTitle("cm");
-  mg.SetMinimum(-axisRange);
-  mg.SetMaximum(axisRange);
+  mg.GetXaxis()->SetLimits(-axisRange, axisRange);
+  mg.GetYaxis()->SetLimits(-axisRange, axisRange);
   canvas.Modified();
   canvas.Update();
   canvas.SaveAs((baseName + ".png").c_str());

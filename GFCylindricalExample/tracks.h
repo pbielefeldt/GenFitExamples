@@ -25,11 +25,6 @@
 // the simulated tracks (and hits), not of the plot; plot_tracks.h only uses it.
 constexpr double kTrackLength = 100.0;
 
-// Number of events to generate. 200 (rather than 25) so that the residual
-// histograms have enough statistics to check the expectation that the
-// residual is centered at 0 and not skewed.
-constexpr int kNumEvents = 200;
-
 // Random number of tracks per event: 50% 1 track, 30% 2, 15% 3, 5% 4.
 inline int randomNumTracksPerEvent(std::mt19937& rng) {
   std::uniform_real_distribution<double> u(0.0, 1.0);
@@ -81,44 +76,61 @@ struct CylinderExit {
 // GenFit's extrapolateToCylinder only sees an *infinite* cylinder and
 // returns its nearest crossing, which can lie behind the track. Since our
 // tracks are straight lines (no field, no material), the forward exit is
-// computed analytically here: the smallest positive path length among the
-// crossing with the lateral surface and the crossings with the two flat ends.
-// If no forward crossing exists (e.g. the origin is exactly on the surface
-// and the track points outward, or a reconstructed track with some
-// uncertainty misses the cylinder completely), pathLength stays negative.
-// For Monte-Carlo tracks this is an error; for fitted tracks it simply means
-// "does not cross the cylinder" and must be handled gracefully by the caller.
+// computed analytically here: the smallest positive path length among all
+// crossings with the lateral surface and the two flat ends whose crossing
+// point lies on the *finite* cylinder (lateral: |z| <= L; end cap: r <= R).
+// The origin may also lie outside the cylinder (e.g. the POCA of a fitted
+// track with some uncertainty), so both roots of the lateral-surface
+// equation are considered.
+// If no forward crossing exists (the line misses the cylinder completely),
+// pathLength stays negative. For Monte-Carlo tracks this is an error; for
+// fitted tracks it simply means "does not cross the cylinder" and must be
+// handled gracefully by the caller.
 inline CylinderExit exitFromCylinder(const McTrack& t) {
   CylinderExit exit{{0.0, 0.0, 0.0}, -1.0, false};
 
-  // Crossing with the lateral surface: solve |r0 + s*dr|^2 = R^2 for s > 0.
+  // Candidate crossings with the lateral surface: solve
+  // |r0 + s*dr|^2 = R^2 for s > 0 (both roots if the origin is outside).
   const double a = t.direction.x * t.direction.x + t.direction.y * t.direction.y;
   const double b =
       2.0 * (t.origin.x * t.direction.x + t.origin.y * t.direction.y);
   const double c =
       t.origin.x * t.origin.x + t.origin.y * t.origin.y - kCylinderRadius * kCylinderRadius;
-  if (a > 1e-12) { // track not parallel to the Z axis: two real roots, one ahead
-    const double s = (-b + std::sqrt(b * b - 4.0 * a * c)) / (2.0 * a);
-    if (s > 0.0) {
-      exit.pathLength = s;
+  if (a > 1e-12) { // track not parallel to the Z axis
+    const double disc = b * b - 4.0 * a * c;
+    if (disc >= 0.0) {
+      const double sq = std::sqrt(disc);
+      for (const double s : {(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)}) {
+        if (s <= 1e-12) continue; // forward crossings only
+        const double z = t.origin.z + s * t.direction.z;
+        if (std::abs(z) <= kCylinderHalfLength + 1e-9 && // within finite length
+            (exit.pathLength < 0.0 || s < exit.pathLength)) {
+          exit.pathLength = s;
+          exit.throughEndCap = false;
+        }
+      }
     }
   }
 
-  // Crossing with a flat end at z = +-kCylinderHalfLength.
-  double sEnd = -1.0;
-  if (t.direction.z > 1e-12) {
-    sEnd = (kCylinderHalfLength - t.origin.z) / t.direction.z;
-  } else if (t.direction.z < -1e-12) {
-    sEnd = (-kCylinderHalfLength - t.origin.z) / t.direction.z;
-  }
-  if (sEnd > 0.0 && (exit.pathLength < 0.0 || sEnd < exit.pathLength)) {
-    exit.pathLength = sEnd;
-    exit.throughEndCap = true;
+  // Candidate crossings with the flat ends at z = +-kCylinderHalfLength.
+  for (const double capZ : {-kCylinderHalfLength, kCylinderHalfLength}) {
+    if (std::abs(t.direction.z) < 1e-12) continue;
+    const double s = (capZ - t.origin.z) / t.direction.z;
+    if (s <= 1e-12) continue; // forward only
+    const double x = t.origin.x + s * t.direction.x;
+    const double y = t.origin.y + s * t.direction.y;
+    if (x * x + y * y <= kCylinderRadius * kCylinderRadius + 1e-9 && // within the disk
+        (exit.pathLength < 0.0 || s < exit.pathLength)) {
+      exit.pathLength = s;
+      exit.throughEndCap = true;
+    }
   }
 
-  exit.point = McPoint3D{t.origin.x + exit.pathLength * t.direction.x,
-                         t.origin.y + exit.pathLength * t.direction.y,
-                         t.origin.z + exit.pathLength * t.direction.z};
+  if (exit.pathLength >= 0.0) {
+    exit.point = McPoint3D{t.origin.x + exit.pathLength * t.direction.x,
+                           t.origin.y + exit.pathLength * t.direction.y,
+                           t.origin.z + exit.pathLength * t.direction.z};
+  }
   return exit;
 }
 

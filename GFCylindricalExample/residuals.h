@@ -61,7 +61,6 @@ inline PlaneResidual residualAtPlane(const genfit::StateOnPlane& fittedState,
 // Needs the full MeasuredStateOnPlane (with covariance) — slicing it to a
 // StateOnPlane would throw the covariance away.
 inline double pullAtPlane(const genfit::MeasuredStateOnPlane& fittedState,
-                          const genfit::SharedPlanePtr& plane,
                           const TVector3& axis, double residual,
                           const genfit::AbsTrackRep* rep) {
   // 6D covariance (x,y,z,px,py,pz) of the fitted state; the position block is
