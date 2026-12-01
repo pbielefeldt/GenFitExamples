@@ -149,18 +149,18 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
 
         // --- hits: smeared spacepoints along the truth line ---
         std::vector<genfit::SpacepointMeasurement*> measurements;
-        TVector3 firstHit, lastHit;
+        TVector3 firstHit, lastHit; // the SMEARED hit positions
         {
             double step = 0.0;
             for (int k = 0; k < N_POINTS; ++k) {
                 step += rnd.Uniform(5.0, 15.0);
                 const TVector3 pos = refStart + step * refDir;
-                if (k == 0) firstHit = pos;
-                if (k == N_POINTS - 1) lastHit = pos;
                 TVectorD xyz(3);
                 xyz[0] = pos.X() + rnd.Gaus(0, SMEAR);
                 xyz[1] = pos.Y() + rnd.Gaus(0, SMEAR);
                 xyz[2] = pos.Z() + rnd.Gaus(0, SMEAR);
+                if (k == 0) firstHit = TVector3(xyz[0], xyz[1], xyz[2]);
+                if (k == N_POINTS - 1) lastHit = TVector3(xyz[0], xyz[1], xyz[2]);
                 TMatrixDSym cov(3);
                 cov.UnitMatrix();
                 cov *= (SMEAR * SMEAR);
@@ -169,7 +169,8 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
             }
         }
 
-        // --- fit: straight-line seed through first/last hit, Kalman fitter ---
+        // --- fit: straight-line seed through the first/last SMEARED hit
+        //     (measurements only, never the truth), Kalman fitter ---
         auto* rep = new genfit::RKTrackRep(2212, +1);
         genfit::Track track(rep, firstHit, (lastHit - firstHit).Unit() * mom);
         TMatrixDSym covSeed(6);
@@ -228,11 +229,17 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
     }
 
     // statistical checks: residuals centered at 0, pulls ~ N(0,1). The
-    // histogram ranges (±0.5 cm, ±6) are wider than the acceptance bands, so
-    // GetRMS()/GetMean() see the full distribution and under/overflow would be
-    // visible.
+    // histogram ranges (±0.5 cm, ±6) are wider than the acceptance bands, and
+    // the under/overflow counts are printed, so GetRMS()/GetMean() cannot
+    // silently use a truncated distribution.
+    const auto underOverflow = [](const TH1D& h) {
+      return h.GetBinContent(0) + h.GetBinContent(h.GetNbinsX() + 1);
+    };
     std::cout << "  " << lbl << ": " << nUsed << " tracks used, " << nFailedFits
-              << " fits failed, " << nSkipped << " skipped" << std::endl;
+              << " fits failed, " << nSkipped << " skipped, res U/V under+overflow "
+              << underOverflow(hResU) << " / " << underOverflow(hResV)
+              << ", pull U/V " << underOverflow(hPullU) << " / " << underOverflow(hPullV)
+              << std::endl;
     std::cout << "    resU: mean = " << hResU.GetMean() << " +- " << hResU.GetMeanError()
               << " cm, rms = " << hResU.GetRMS() << " cm   resV: mean = " << hResV.GetMean()
               << " +- " << hResV.GetMeanError() << " cm, rms = " << hResV.GetRMS() << " cm"
@@ -250,8 +257,10 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
           lbl + ": residual rms in a sensible band around the hit resolution");
     check(std::abs(hPullU.GetMean()) < 0.1 && std::abs(hPullV.GetMean()) < 0.1,
           lbl + ": pull means ~ 0");
-    check(hPullU.GetRMS() > 0.5 && hPullU.GetRMS() < 1.5 && hPullV.GetRMS() > 0.5 &&
-              hPullV.GetRMS() < 1.5,
+    // at N_RUNS = 2000 the statistical error of a pull RMS is ~1/sqrt(2N) =
+    // 0.016, so [0.8, 1.2] is a ~12 sigma band — tight but safe
+    check(hPullU.GetRMS() > 0.8 && hPullU.GetRMS() < 1.2 && hPullV.GetRMS() > 0.8 &&
+              hPullV.GetRMS() < 1.2,
           lbl + ": pull rms ~ 1 (fitted covariance consistent)");
 }
 

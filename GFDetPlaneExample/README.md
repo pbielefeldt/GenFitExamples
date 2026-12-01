@@ -15,7 +15,7 @@ Key semantics (verified against the actual GenFit2 library, no re-implementation
 The program contains:
 
 1. **Semantics snippet** — the checks above on a tilted plane.
-2. **End-to-end fit** — `N_RUNS` random straight MC tracks with smeared spacepoint hits are fitted with GenFit (`RKTrackRep` + `KalmanFitterRefTrack`, seeded from the first/last hit), and the residual/pull against the truth is evaluated at the read-out plane in **both plane modes**:
+2. **End-to-end fit** — `N_RUNS` random straight MC tracks with smeared spacepoint hits are fitted with GenFit (`RKTrackRep` + `KalmanFitterRefTrack`, seeded from the first/last *smeared* hit — measurements only, never the truth), and the residual/pull against the truth is evaluated at the read-out plane in **both plane modes**:
    - fixed plane: `DetPlane((0,0,0), (1,0,0), (0,0,1))` (the x–z plane),
    - per-track: `extrapolateToLine(state, z axis)` to the POCA, then `DetPlane(POCA, fittedDir)` — note `extrapolateToLine` itself leaves the state on a plane *containing* the z axis, so the POCA plane is built explicitly with the fitted direction as normal.
    
@@ -23,7 +23,7 @@ The program contains:
 
 The pure `DetPlane` algebra round-trips (`toLab`/`LabToPlane` identities, the reaction-point extraction, the fixed-plane u=x/v=z equivalence, `straightLineToPlane` vs. the manual formula) are **candidate GenFit unit tests** — they re-test GenFit's own implementation and live in `detplane_unit_tests.cpp`, built as `GFDetPlaneUnitTests` but not part of this example's checks.
 
-Measured in the `docker.io/pbielefeldt/genfit:02-03-00-2` image (2000 tracks per mode, `SMEAR = 0.05 cm`, 15 hits/track): 0 failed fits; fixed plane: pull RMS 0.99/0.99; POCA plane: pull RMS 1.01/1.02; residual RMS 0.078 cm (fixed, plane far from the track) vs 0.028 cm (POCA, plane at the track) — the plane-mode comparison.
+Measured in the `docker.io/pbielefeldt/genfit:02-03-00-2` image (2000 tracks per mode, `SMEAR = 0.05 cm`, 15 hits/track): 0 failed fits; fixed plane: pull RMS 0.99/0.99; POCA plane: pull RMS 1.01/1.02; residual RMS 0.078 cm (fixed, plane far from the track) vs 0.028 cm (POCA, plane at the track) — the plane-mode comparison. Note: in fixed-plane mode ~2.5 % of residuals fall outside the ±0.5 cm histogram range (the under/overflow counts are printed); the quoted 0.078 cm RMS is therefore the truncated value, the full-distribution RMS is somewhat larger.
 
 ## Building
 
