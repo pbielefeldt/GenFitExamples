@@ -41,7 +41,7 @@ Thus one virtual read-out plane is defined per **track**:
 
 - **Origin:** the first *smeared measurement* (`track.getPoint(0)`'s raw measurement), not the first MC truth point.
 - **Normal:** the unit vector from the first to the last smeared point.
-- **Axes (U, V):** orthogonal vectors spanning the plane, constructed by GenFit from the normal.
+- **Axes (U, V):** an explicit right-handed frame built with the three-argument constructor `DetPlane(o, u, v)`, with **U = n × ẑ** and **V = n × U**. Choosing U/V independently of the hits matters: the two-argument `DetPlane(o, n)` constructor orients U/V via `n.Orthogonal()`, which switches on the smallest component of the *smeared* normal, so the first hit's noise picks the V direction while also pulling the fit — that produced a small residual-V bias (≈ −0.007 cm, −6σ at 50 000 tracks) which disappears with the explicit frame (verified at 50 000 tracks).
 
 ## **Residual Calculation**
 
@@ -69,7 +69,6 @@ The variances are the diagonal entries of the 5D fitted covariance in plane coor
 - No detector geometry or material effects (vacuum world, `setNoEffects`): no multiple scattering or energy loss.
 - No magnetic field: tracks are straight lines.
 - Directions confined to a narrow cone around (1,1,1). U and V are statistically identical because the smearing is isotropic, not because of the cone.
-- Small residual-V bias (≈ −0.007 cm, −6σ at 50 000 tracks = 3 % of the width, present in old and new code alike): the plane normal is built from the smeared first/last hit and `DetPlane(o, n)` orients U/V via `n.Orthogonal()`, so the first hit's noise picks the V direction while also pulling the fit. Likely fix: choose U/V independently of the hits.
 - Fit failures are counted, not analyzed further.
 
 ## **References**

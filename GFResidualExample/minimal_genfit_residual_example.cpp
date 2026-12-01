@@ -55,8 +55,9 @@ void run_one_fit(
     //--- Generate reference track ---//
     // Random reference direction and start point. NOTE: each component of
     // the direction is drawn from Uniform(5, 10), so directions are confined
-    // to a narrow cone around (1,1,1) — and U and V are statistically
-    // identical by construction.
+    // to a narrow cone around (1,1,1). U and V of the read-out plane are
+    // statistically identical because the smearing is isotropic, not because
+    // of the cone.
     const TVector3 refDir(
         TVector3(rnd.Uniform(5, 10), rnd.Uniform(5, 10), rnd.Uniform(5, 10)).Unit());
     const TVector3 refStart(0, 0, 5);
@@ -143,7 +144,18 @@ void run_one_fit(
     // first MC truth point), normal along first->last smeared point.
     TVector3 planeOrigin = firstPoint;
     TVector3 planeNormal = (lastPoint - firstPoint).Unit();
-    auto plane = std::make_shared<genfit::DetPlane>(planeOrigin, planeNormal);
+    // Explicit U/V frame, independent of the hit noise: U = n x z, V = n x U
+    // (right-handed with the normal; V is already unit length because
+    // n ⟂ U). The two-argument DetPlane(o, n) constructor would orient U/V
+    // via n.Orthogonal(), which switches on the smallest component of the
+    // *smeared* normal — the first hit's noise then picks the V direction
+    // while also pulling the fit, producing a small residual-V bias
+    // (~ -0.007 cm at 50k tracks). Building the frame by hand removes it.
+    // (Directions here stay away from the z axis, so n x z is never ~0.)
+    const TVector3 zAxis(0., 0., 1.);
+    TVector3 planeU = planeNormal.Cross(zAxis).Unit();
+    TVector3 planeV = planeNormal.Cross(planeU);
+    auto plane = std::make_shared<genfit::DetPlane>(planeOrigin, planeU, planeV);
 
     // Extrapolate fitted state to this plane (stopAtBoundary=false, the
     // default — there is no material here). A failed extrapolation is
