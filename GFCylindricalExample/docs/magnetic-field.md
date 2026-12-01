@@ -11,17 +11,18 @@
 - The field is a **command-line option** (`--bfield`, in kGauss), not a compile-time constant, so both branches are exercised without recompiling (the CTest suite runs both).
 - With B = 0 the hits carry no q/p information (fitted momentum is only the seed prior, not physics); with B ≠ 0, q/p becomes measurable from the curvature.
 
-**Measured (2000 events, 3449 tracks, `genfit:02-03-00-2` image):**
+**Measured (2000 events, 3487 tracks, fixed TRandom3 seeds, `genfit:02-03-00-2` image):**
 
 | quantity | B = 0 | B = 15 kGauss (1.5 T) |
 |---|---|---|
-| fits converged | 3449/3449 | 3449/3449 |
-| residual U mean ± err / RMS | −1.4e-5 ± 3.4e-4 / 0.020 cm | −2.8e-4 ± 4.2e-4 / 0.025 cm |
-| residual V mean ± err / RMS | +5.1e-5 ± 3.5e-4 / 0.021 cm | −1.9e-4 ± 4.8e-4 / 0.028 cm |
-| pull U mean / RMS | +0.001 / 0.992 | −0.011 / 0.997 |
-| pull V mean / RMS | +0.003 / 1.014 | −0.003 / 1.011 |
-| p-value mean (expect ≈ 0.5) | 0.492 | 0.505 |
-| vertex pull RMS (x/y/z) | 1.00 / 1.03 / 0.99 | 1.00 / 1.03 / 0.99 |
-| fitted tracks not crossing cylinder | 2 | 3 |
+| fits converged | 3487/3487 | 3487/3487 |
+| residual U mean ± err / RMS | −6.8e-5 ± 3.3e-4 / 0.020 cm | −2.3e-4 ± 4.1e-4 / 0.024 cm |
+| residual V mean ± err / RMS | −5.6e-4 ± 3.4e-4 / 0.020 cm | −5.3e-4 ± 4.7e-4 / 0.028 cm |
+| pull U mean / RMS | −0.003 / 0.979 | −0.008 / 0.986 |
+| pull V mean / RMS | −0.028 / 0.996 | −0.027 / 1.020 |
+| p-value mean (expect ≈ 0.5 only with a field; at B = 0 see caveat) | 0.479 | 0.494 |
+| vertex pull RMS (x/y/z) | 0.98 / 0.99 / 0.98 | 1.03 / 1.00 / 0.99 |
+| fitted tracks not crossing cylinder | 1 | 1 |
+| truth exits through end caps | 615 | 590 |
 
-**Interpretation:** with a proper helix truth and helix seed, the track pulls stay at width ≈ 1 and centered at 0 in the field too — the fitted covariances remain consistent, and q/p is actually measured. The residual RMS grows slightly (0.020 → 0.025–0.028 cm), as expected for curved tracks. The vertex fit is **iterative** (see docs/multi-track-events.md): each fitted track is re-anchored at the current vertex estimate with `extrapolateToPoint` and the fit repeated 3 times, so the helix's deviation from a straight line at the vertex no longer biases it — vertex pulls stay at ≈ 1 in the field as well. "Fitted tracks not crossing the cylinder" uses the same definition at B = 0 and B ≠ 0 (trajectory passes through the finite cylinder in either direction: analytic both-roots check vs state stepping).
+**Interpretation:** with a proper helix truth and helix seed, the track pulls stay at width ≈ 1 and centered at 0 in the field too — the fitted covariances remain consistent, and q/p is actually measured. The residual RMS grows slightly (0.020 → 0.024–0.028 cm), as expected for curved tracks. The vertex fit is **iterative** (see docs/multi-track-events.md): each fitted track is re-anchored at the current vertex estimate with `extrapolateToPoint` and the fit repeated 3 times, so the helix's deviation from a straight line at the vertex no longer biases it — vertex pulls stay at ≈ 1 in the field as well. "Fitted tracks not crossing the cylinder" uses the same definition at B = 0 and B ≠ 0 (trajectory passes through the finite cylinder in either direction: analytic both-roots check vs state stepping).

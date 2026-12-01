@@ -13,7 +13,7 @@
 // are TVector3 (ROOT), GenFit2's native vector type.
 
 #include <cmath>
-#include <random>
+#include <TRandom3.h>
 
 #include <TVector3.h>
 
@@ -30,15 +30,10 @@ constexpr double kCylinderHalfLength = 8.0;
 // Draw a random point uniformly distributed inside the cylinder volume.
 // The radius is sampled as kCylinderRadius * sqrt(u) with u uniform in
 // [0, 1] so that the point density is uniform over the cross section.
-inline TVector3 randomPointInCylinderVolume(std::mt19937& rng) {
-  std::uniform_real_distribution<double> phiDist(0.0, 2.0 * kPi);
-  std::uniform_real_distribution<double> uDist(0.0, 1.0);
-  std::uniform_real_distribution<double> zDist(-kCylinderHalfLength,
-                                                kCylinderHalfLength);
-
-  const double phi = phiDist(rng);
-  const double r = kCylinderRadius * std::sqrt(uDist(rng));
-  const double z = zDist(rng);
+inline TVector3 randomPointInCylinderVolume(TRandom3& rng) {
+  const double phi = rng.Uniform(0.0, 2.0 * kPi);
+  const double r = kCylinderRadius * std::sqrt(rng.Uniform());
+  const double z = rng.Uniform(-kCylinderHalfLength, kCylinderHalfLength);
 
   return TVector3(r * std::cos(phi), r * std::sin(phi), z);
 }

@@ -6,4 +6,4 @@
 
 **Unified definition** (see docs/readout-plane.md): everything is anchored to the Z (beam) axis — per-track read-out planes at the POCA to Z for track residuals/pulls (works for 1..N tracks), plus the per-event vertex for the vertex residual/pull.
 
-**Measured** (2000 events, 3449 tracks, B = 0): 3449/3449 track fits converge; 2000 vertex fits, of which 982 from multi-track events; vertex pull RMS (x/y/z) = 1.00 / 1.03 / 0.99 — consistent with width 1 (at B = 15 kGauss: 1.00 / 1.03 / 0.99, see docs/magnetic-field.md).
+**Measured** (2000 events, 3487 tracks, B = 0, fixed seeds): 3487/3487 track fits converge; 968 vertex fits from multi-track events (events with ≥ 2 fitted tracks); vertex pull RMS (x/y/z) = 0.98 / 0.99 / 0.98 — consistent with width 1 (at B = 15 kGauss: 1.03 / 1.00 / 0.99, see docs/magnetic-field.md).

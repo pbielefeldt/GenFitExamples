@@ -15,7 +15,7 @@
 // its tests. The spacing is part of the truth generation, so the caller
 // passes the truth RNG, not the smearing RNG.
 
-#include <random>
+#include <TRandom3.h>
 #include <vector>
 
 #include <Exception.h>
@@ -42,19 +42,16 @@ struct McHit {
 // from the origin.
 inline std::vector<McHit> makeHitsAlongTrack(const McTrack& t,
                                              double maxPathLength,
-                                             std::mt19937& rng) {
+                                             TRandom3& rng) {
   genfit::RKTrackRep rep(pdgFromCharge(t.charge), +1); // stack rep, global field
   genfit::StateOnPlane state(&rep);
   seedTruthState(&rep, state, t);
-
-  std::uniform_real_distribution<double> spacingDist(kHitSpacingMin,
-                                                     kHitSpacingMax);
 
   std::vector<McHit> hits;
   double d = 0.0;
   try {
     while (true) {
-      const double spacing = spacingDist(rng);
+      const double spacing = rng.Uniform(kHitSpacingMin, kHitSpacingMax);
       if (d + spacing > maxPathLength) {
         break;
       }

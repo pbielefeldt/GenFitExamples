@@ -6,8 +6,9 @@
 // rep, seeded from the hits — see genfit_tracks.h) is fitted to them with a
 // Kalman fitter.
 
-#include <random>
 #include <vector>
+
+#include <TRandom3.h>
 
 #include <Exception.h>
 #include <KalmanFitterRefTrack.h>
@@ -27,16 +28,14 @@ constexpr double kHitResolution = 0.1;
 // position is smeared with Gaussian noise of width kHitResolution per
 // coordinate and the covariance is diagonal with kHitResolution^2.
 inline std::vector<genfit::SpacepointMeasurement*> makeSmearedMeasurements(
-    const std::vector<McHit>& hits, std::mt19937& rng) {
-  std::normal_distribution<double> noise(0.0, kHitResolution);
-
+    const std::vector<McHit>& hits, TRandom3& rng) {
   std::vector<genfit::SpacepointMeasurement*> measurements;
   measurements.reserve(hits.size());
   for (std::size_t i = 0; i < hits.size(); ++i) {
     TVectorD coords(3);
-    coords[0] = hits[i].position.X() + noise(rng);
-    coords[1] = hits[i].position.Y() + noise(rng);
-    coords[2] = hits[i].position.Z() + noise(rng);
+    coords[0] = hits[i].position.X() + rng.Gaus(0.0, kHitResolution);
+    coords[1] = hits[i].position.Y() + rng.Gaus(0.0, kHitResolution);
+    coords[2] = hits[i].position.Z() + rng.Gaus(0.0, kHitResolution);
 
     TMatrixDSym cov(3);
     cov(0, 0) = kHitResolution * kHitResolution;

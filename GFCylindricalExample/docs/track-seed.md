@@ -9,6 +9,6 @@
   - If the three points are (nearly) collinear, or the implied curvature is extreme (R < 1 cm, pT outside [1e-3, 10] GeV/c, sinθ < 0.02), the seed falls back to the straight line. **Accepted limitation:** we assume the curvature is not so large that the three-point seed becomes useless.
 - A loose diagonal covariance seed (1 cm position, (1 GeV/c)² momentum) is set with `setCovSeed` — big enough not to bias the fit.
 
-**Measured (2000 events, 3449 tracks, B = 0):** 3449/3449 fits converge; pull RMS 0.99 / 1.01 (U/V); p-value mean 0.492.
+**Measured (2000 events, 3487 tracks, B = 0, fixed seeds):** 3487/3487 fits converge; pull RMS 0.98 / 1.00 (U/V); p-value mean 0.479.
 
 **Caveat (documented in genfit_tracks.h):** with no magnetic field the hits carry no information on q/p, so the fitted momentum is only constrained by the seed prior and must not be read as physics. With B ≠ 0, q/p becomes measurable from the curvature.

@@ -20,7 +20,7 @@
 //    secondary interactions in the target (vacuum everywhere).
 
 #include <cmath>
-#include <random>
+#include <TRandom3.h>
 
 #include <TVector3.h>
 
@@ -31,9 +31,8 @@
 constexpr double kTrackLength = 100.0;
 
 // Random number of tracks per event: 50% 1 track, 30% 2, 15% 3, 5% 4.
-inline int randomNumTracksPerEvent(std::mt19937& rng) {
-  std::uniform_real_distribution<double> u(0.0, 1.0);
-  const double r = u(rng);
+inline int randomNumTracksPerEvent(TRandom3& rng) {
+  const double r = rng.Uniform();
   if (r < 0.50) return 1;
   if (r < 0.80) return 2;
   if (r < 0.95) return 3;
@@ -54,13 +53,10 @@ struct McTrack {
 // equally likely). This is done by sampling cos(theta) uniformly in
 // [-1, 1] and the azimuthal angle phi uniformly in [0, 2*pi), which gives a
 // uniform distribution over the full solid angle.
-inline TVector3 randomDirection4Pi(std::mt19937& rng) {
-  std::uniform_real_distribution<double> cosThetaDist(-1.0, 1.0);
-  std::uniform_real_distribution<double> phiDist(0.0, 2.0 * kPi);
-
-  const double cosTheta = cosThetaDist(rng);
+inline TVector3 randomDirection4Pi(TRandom3& rng) {
+  const double cosTheta = rng.Uniform(-1.0, 1.0);
   const double sinTheta = std::sqrt(1.0 - cosTheta * cosTheta);
-  const double phi = phiDist(rng);
+  const double phi = rng.Uniform(0.0, 2.0 * kPi);
 
   return TVector3(sinTheta * std::cos(phi), sinTheta * std::sin(phi), cosTheta);
 }
@@ -70,7 +66,7 @@ constexpr double kMomMin = 0.5;
 constexpr double kMomMax = 2.0;
 
 // Draw a random vertex point, uniform in the cylinder volume.
-inline TVector3 randomVertexInCylinder(std::mt19937& rng) {
+inline TVector3 randomVertexInCylinder(TRandom3& rng) {
   return randomPointInCylinderVolume(rng);
 }
 
@@ -81,11 +77,10 @@ inline TVector3 randomVertexInCylinder(std::mt19937& rng) {
 // of one collision is inherently unphysical — this is a simplification for
 // the test setup, not a physics model.
 inline McTrack randomTrackFromVertex(const TVector3& vertex,
-                                     std::mt19937& rng) {
-  std::uniform_real_distribution<double> momDist(kMomMin, kMomMax);
-  std::uniform_real_distribution<double> u(0.0, 1.0);
-  const int charge = (u(rng) < 0.5) ? +1 : -1;
-  return McTrack{vertex, randomDirection4Pi(rng), momDist(rng), charge};
+                                     TRandom3& rng) {
+  const int charge = (rng.Uniform() < 0.5) ? +1 : -1;
+  return McTrack{vertex, randomDirection4Pi(rng), rng.Uniform(kMomMin, kMomMax),
+                 charge};
 }
 
 // The surface of the finite cylinder that a straight track leaves through.

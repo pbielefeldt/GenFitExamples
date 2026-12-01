@@ -23,7 +23,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
-#include <random>
+#include <TRandom3.h>
 #include <string>
 #include <vector>
 
@@ -157,8 +157,8 @@ struct TrackResult {
 // it (needed for the iterative vertex fit, which re-extrapolates the fitted
 // tracks to the vertex estimate; genfit::Track has no move constructor, so
 // the pointer is moved instead of the track).
-TrackResult processTrack(const McTrack& t, std::mt19937& rngTruth,
-                         std::mt19937& rngSmear, bool keepForPlot,
+TrackResult processTrack(const McTrack& t, TRandom3& rngTruth,
+                         TRandom3& rngSmear, bool keepForPlot,
                          std::unique_ptr<genfit::Track>* fittedTrackOut = nullptr) {
   TrackResult res;
   res.truth = t;
@@ -324,12 +324,27 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngTruth,
 
 int main(int argc, char** argv) {
   // Command line: --events N (default 2000), --bfield B in kGauss (default 0).
+  // Values are validated (atoi("abc") == 0 would silently run 0 events).
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg == "--events" && i + 1 < argc) {
-      gNumEvents = std::atoi(argv[++i]);
-    } else if (arg == "--bfield" && i + 1 < argc) {
-      gBFieldZKGauss = std::atof(argv[++i]);
+    if ((arg == "--events" || arg == "--bfield") && i + 1 < argc) {
+      const std::string val = argv[++i];
+      char* end = nullptr;
+      const double v = std::strtod(val.c_str(), &end);
+      if (end == val.c_str() || *end != '\0') {
+        std::cerr << "ERROR: invalid value for " << arg << ": '" << val << "'\n";
+        return EXIT_FAILURE;
+      }
+      if (arg == "--events") {
+        if (v < 1.0 || v > 1e9) {
+          std::cerr << "ERROR: --events must be a positive integer, got '" << val
+                    << "'\n";
+          return EXIT_FAILURE;
+        }
+        gNumEvents = static_cast<int>(v);
+      } else {
+        gBFieldZKGauss = v;
+      }
     } else {
       std::cerr << "usage: " << argv[0] << " [--events N] [--bfield KGAUSS]\n";
       return EXIT_FAILURE;
@@ -357,8 +372,8 @@ int main(int argc, char** argv) {
   // Two separate random engines: one for the truth generation (including the
   // hit spacings), one for the hit smearing. Sharing one engine would make
   // the generated tracks depend on kHitResolution / the number of hits.
-  std::mt19937 rngTruth(42);
-  std::mt19937 rngSmear(1234);
+  TRandom3 rngTruth(42); // fixed seed: reproducible
+  TRandom3 rngSmear(1234);
 
   std::cout << "Cylindrical target (aligned with the Z axis):\n"
             << "  radius       = " << kCylinderRadius << " cm\n"
@@ -528,6 +543,43 @@ int main(int argc, char** argv) {
             << hVtxPullX.GetRMS() << " / " << hVtxPullY.GetRMS() << " / "
             << hVtxPullZ.GetRMS() << " (expect ~1)\n";
 
+  // Under/overflow counts (CONTRIBUTING.md convention): GetRMS()/GetMean()
+  // ignore out-of-range entries, so they must be visible.
+  const auto underOverflow = [](const TH1D& h) {
+    return h.GetBinContent(0) + h.GetBinContent(h.GetNbinsX() + 1);
+  };
+  std::cout << "Under+overflow  res U/V: " << underOverflow(hResU) << " / "
+            << underOverflow(hResV) << ", pull U/V: " << underOverflow(hPullU) << " / "
+            << underOverflow(hPullV) << ", vtx pulls: " << underOverflow(hVtxPullX) << " / "
+            << underOverflow(hVtxPullY) << " / " << underOverflow(hVtxPullZ) << "\n";
+
+  // Statistical checks — the exit code reflects them, so the CTest entries
+  // are real tests, not smoke tests. Bands are several sigma wide even at the
+  // 100-event CTest sample (pull-RMS error ~ 1/sqrt(2N)).
+  int nFailedChecks = 0;
+  const auto checkStat = [&](bool ok, const std::string& what) {
+    if (!ok) {
+      ++nFailedChecks;
+      std::cout << "  CHECK FAILED: " << what << "\n";
+    }
+  };
+  checkStat(numFitsConverged == numTracksTotal, "all fits converged");
+  checkStat(std::abs(hResU.GetMean()) < 5 * hResU.GetMeanError() &&
+                std::abs(hResV.GetMean()) < 5 * hResV.GetMeanError(),
+            "residual means consistent with 0");
+  checkStat(hPullU.GetRMS() > 0.7 && hPullU.GetRMS() < 1.3 &&
+                hPullV.GetRMS() > 0.7 && hPullV.GetRMS() < 1.3,
+            "pull RMS ~ 1 (fitted covariance consistent)");
+  checkStat(underOverflow(hResU) == 0 && underOverflow(hResV) == 0 &&
+                underOverflow(hPullU) == 0 && underOverflow(hPullV) == 0,
+            "no under/overflow in track histograms");
+  if (hVtxPullX.GetEntries() > 20) {
+    checkStat(hVtxPullX.GetRMS() > 0.5 && hVtxPullX.GetRMS() < 1.5 &&
+                  hVtxPullY.GetRMS() > 0.5 && hVtxPullY.GetRMS() < 1.5 &&
+                  hVtxPullZ.GetRMS() > 0.5 && hVtxPullZ.GetRMS() < 1.5,
+              "vertex pull RMS ~ 1");
+  }
+
   gROOT->SetBatch(kTRUE);
   {
     TCanvas resCanvas("resCanvas", "Residuals at the read-out planes", 900, 450);
@@ -586,5 +638,10 @@ int main(int argc, char** argv) {
   std::cout << "Wrote visualization to tracks_cylinder.png / tracks_cylinder.pdf\n"
             << "and a zoomed view to tracks_cylinder_zoom.png / tracks_cylinder_zoom.pdf\n";
 
-  return EXIT_SUCCESS;
+  if (nFailedChecks == 0) {
+    std::cout << "ALL CHECKS PASSED\n";
+    return EXIT_SUCCESS;
+  }
+  std::cout << nFailedChecks << " CHECKS FAILED\n";
+  return EXIT_FAILURE;
 }

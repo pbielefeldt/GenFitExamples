@@ -77,16 +77,15 @@ Each fitted track gets its own `genfit::DetPlane` — through its POCA to the Z 
 
 ## Findings at a Glance
 
-Measured with `kNumEvents = 2000` (3449 tracks) in the `docker.io/pbielefeldt/genfit:02-03-00-2` image, B = 0:
+Measured with 2000 events (3487 tracks) in the `docker.io/pbielefeldt/genfit:02-03-00-2` image, B = 0 (fixed TRandom3 seeds):
 
-- 3449/3449 fits converge; 2/3449 fitted tracks do not cross the cylinder (same definition as in a field: trajectory passes through the finite cylinder in either direction; handled gracefully); 624/3449 truth tracks exit through an end cap.
-- p-value mean 0.492 at B = 0 is **not** a sign of a flat distribution: without a field q/p is unconstrained, so χ² has 2N−4 real dof while GenFit reports NDF = 2N−5 (see CONTRIBUTING.md). At 15 kGauss the p-value mean is 0.505, as expected.
-- Residual U/V: means −1.4e-5 ± 3.4e-4 / +5.1e-5 ± 3.5e-4 cm, RMS ≈ 0.020 cm — centered at 0 within errors (the earlier 200-event pull-V mean of 0.12 ± 0.05 was a statistical fluctuation; at 2000 events it is 0.003 ± 0.017).
-- Pull U/V: means 0.001 ± 0.017 / 0.003 ± 0.017, RMS 0.99 / 1.01 — width ≈ 1, so the fitted covariances are consistent.
-- p-value mean 0.492 (≈ 0.5, flat).
-- Vertex: 2000 iterative vertex fits (each fitted track re-anchored at the current vertex estimate, 3 iterations); vertex pull RMS (x/y/z) = 1.00 / 1.03 / 0.99 over 982 multi-track events (see docs).
+- 3487/3487 fits converge; 1/3487 fitted tracks do not cross the cylinder (same definition as in a field: trajectory passes through the finite cylinder in either direction; handled gracefully); 615/3487 truth tracks exit through an end cap.
+- Residual U/V: means −6.8e-5 ± 3.3e-4 / −5.6e-4 ± 3.4e-4 cm, RMS ≈ 0.020 cm — centered at 0 within errors.
+- Pull U/V: means −0.003 ± 0.017 / −0.028 ± 0.017, RMS 0.98 / 1.00 — width ≈ 1, so the fitted covariances are consistent.
+- p-value mean 0.479 at B = 0 is **not** a sign of a flat distribution: without a field q/p is unconstrained, so χ² has 2N−4 real dof while GenFit reports NDF = 2N−5 (see CONTRIBUTING.md). At 15 kGauss the p-value mean is 0.494.
+- Vertex: iterative vertex fit (each fitted track re-anchored at the current vertex estimate, 3 iterations); vertex pull RMS (x/y/z) = 0.98 / 0.99 / 0.98 over 968 multi-track events (see docs).
 
-With B = 15 kGauss (1.5 T) the truth is a helix and the three-point helix seed is used: 3449/3449 fits converge, pull RMS 1.00 / 1.01, p-value mean 0.505, residual means ≈ 0 — the fit is fully consistent in the field, and the iterative vertex fit keeps the vertex pulls at 1.00 / 1.03 / 0.99 as well (see `docs/magnetic-field.md`).
+With B = 15 kGauss (1.5 T) the truth is a helix and the three-point helix seed is used: 3487/3487 fits converge, pull RMS 0.99 / 1.02, p-value mean 0.494, residual means ≈ 0 — the fit is fully consistent in the field, and the iterative vertex fit keeps the vertex pulls at 1.03 / 1.00 / 0.99 as well (see `docs/magnetic-field.md`).
 
 ## Documentation
 
@@ -130,4 +129,4 @@ LD_LIBRARY_PATH=$GENFIT:$LD_LIBRARY_PATH ./GFCylindricalExample [--events N] [--
 
 `--events N` sets the number of events (default 2000), `--bfield` the uniform Z field in kGauss (default 0). The CTest suite runs small samples with and without a field.
 
-The program prints one summary line per event (tracks, converged fits, vertex residual/pulls) and a final summary with residual/pull/p-value statistics. It verifies that every vertex lies inside the cylinder, every hit lies on the truth trajectory, every truth track exits the cylinder, and (for B = 0) that GenFit's extrapolation agrees with the analytic seed-line exit point. Finally it writes `tracks_cylinder.png/.pdf`, `tracks_cylinder_zoom.png/.pdf`, `residuals.png/.pdf`, `pulls.png/.pdf` and `vertex_pulls.png/.pdf` (all gitignored).
+The program prints one summary line per event (tracks, converged fits, vertex residual/pulls) and a final summary with residual/pull/p-value statistics, under/overflow counts, and statistical checks (the exit code is non-zero if any check fails, so the CTest entries are real tests). It verifies that every vertex lies inside the cylinder, every hit lies on the truth trajectory, and every truth track exits the cylinder. Finally it writes `tracks_cylinder.png/.pdf`, `tracks_cylinder_zoom.png/.pdf`, `residuals.png/.pdf`, `pulls.png/.pdf`, `pvalues.png/.pdf` and `vertex_pulls.png/.pdf` (all gitignored).
