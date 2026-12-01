@@ -35,7 +35,8 @@ The geometry is used to generate straight-line tracks in `tracks.h`:
 
 - **Origin (emergence point):** uniform inside the cylinder volume via `randomPointInCylinderVolume(rng)`.
 - **Direction:** uniform in 4π (isotropic) via `randomDirection4Pi(rng)`, implemented by sampling `cos(θ)` uniformly in `[-1, 1]` and `φ` uniformly in `[0, 2π)`.
-- `randomTrackInCylinder(rng)` combines both into a `Track` (origin + unit direction).
+- `randomTrackInCylinder(rng)` combines both into an `McTrack` (origin + unit direction).
+- **Multiplicity:** each of the `kNumEvents = 25` events gets a random number of tracks via `randomNumTracksPerEvent(rng)` — 50% 1 track, 30% 2, 15% 3, 5% 4.
 
 **Accepted simplifications** (documented in `tracks.h`, deliberately ignored for this simplified test):
 
@@ -57,9 +58,17 @@ Each generated track is converted into a GenFit2 track in `genfit_tracks.h`:
 
 `hits.h` places hits along each track: starting at the emergence point, the spacing to the next hit is drawn uniformly from `[kHitSpacingMin, kHitSpacingMax] = [0.5, 1.5]` cm, until `kTrackLength` (100 cm) is reached. For this simple example there is no detector geometry — the hits are just spaced points on the straight track (a realistic setup would take hit positions from track crossings with detector layers). Each `McHit` stores the position and the path length from the origin.
 
+## Track Fitting
+
+`fit_tracks.h` fits each track to its hits while the Monte-Carlo truth stays untouched:
+
+- `makeSmearedMeasurement(hit, hitId, rng)` turns a hit into a `genfit::SpacepointMeasurement` (3D), smearing each coordinate with Gaussian noise of width `kHitResolution = 0.1 cm`; the covariance is diagonal with `kHitResolution²`.
+- `fitTrackToHits(track, hits, rng)` adds all hits to the `genfit::Track` as `TrackPoint`s (`insertPoint`) and fits with `genfit::KalmanFitterRefTrack` (`processTrack`) using the Runge-Kutta track rep. GenFit exceptions are caught and a non-converged fit is reported, not fatal.
+- After the fit, the fitted state is extrapolated back to a plane at the true origin and compared with the truth: the program prints χ²/ndf, the position difference at the origin, and the direction difference, plus a summary of how many fits converged. With ~100 hits of 0.1 cm resolution one expects χ²/ndf ≈ 1, |dPos| of a few 0.01 cm, and direction differences of a few 0.01°.
+
 ## Visualization
 
-`plot_tracks.h` draws the 25 tracks with ROOT and writes `tracks_cylinder.png` / `tracks_cylinder.pdf`:
+`plot_tracks.h` draws the 25 tracks with ROOT and writes `tracks_cylinder.png` / `tracks_cylinder.pdf`, plus a zoomed view `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf` (axis range ±12 cm) of the target region:
 
 - Every track is a straight segment from its emergence point, cut off after `kTrackLength = 100 cm`, with its hits drawn as small dots in the track's color.
 - The cylinder is drawn as a gray wireframe (two rims + longitudinal lines).
@@ -103,4 +112,4 @@ cmake --build .
 LD_LIBRARY_PATH=$GENFIT:$LD_LIBRARY_PATH ./GFCylindricalExample
 ```
 
-The program prints the geometry constants and, for each of the 25 random tracks, the origin, direction, the number of hits, and the forward exit point from the cylinder (lateral surface or end cap) with its path length in cm. It verifies that every origin lies inside the cylinder, every direction is a unit vector, every hit lies on its track, every exit point lies on the cylinder surface, and that GenFit's extrapolation agrees with the analytic exit point. Finally it writes the visualization `tracks_cylinder.png` / `tracks_cylinder.pdf` (both gitignored).
+The program prints the geometry constants and, for each of the 25 events, the number of tracks and, per track, the origin, direction, number of hits, the forward exit point from the cylinder (lateral surface or end cap) with its path length in cm, and the fit result (χ²/ndf, position and direction difference to the truth at the origin), plus a summary of total tracks and converged fits. It verifies that every origin lies inside the cylinder, every direction is a unit vector, every hit lies on its track, every exit point lies on the cylinder surface, and that GenFit's extrapolation agrees with the analytic exit point. Finally it writes the visualizations `tracks_cylinder.png` / `tracks_cylinder.pdf` and the zoomed `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf` (all gitignored).

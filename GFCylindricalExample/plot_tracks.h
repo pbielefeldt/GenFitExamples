@@ -68,9 +68,11 @@ inline void addHitMarkers(TMultiGraph& mg, const std::vector<McHit>& hits,
 }
 
 // Draw the cylinder wireframe, one segment per track, and the hits as markers.
+// axisRange sets the +/- range of both axes in cm (use a small value for a
+// zoomed view of the target region).
 inline void drawTracks(const std::vector<McTrack>& tracks,
                        const std::vector<std::vector<McHit>>& allHits,
-                       const std::string& baseName) {
+                       const std::string& baseName, double axisRange = 115.0) {
   gROOT->SetBatch(kTRUE); // no display needed, e.g. inside a container
 
   // --- wireframe of the cylinder ---
@@ -119,14 +121,14 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
   }
 
   // Draw everything on a square 2D canvas (equal axis ranges, so the
-  // projection is not squashed). Tracks reach up to kTrackLength cm, in cm.
+  // projection is not squashed).
   TCanvas canvas("canvas", "Tracks in the cylindrical target", 900, 900);
   mg.Draw("A");
   mg.SetTitle("Tracks emerging from the cylindrical target (cut at 100 cm)");
   mg.GetXaxis()->SetTitle("cm");
   mg.GetYaxis()->SetTitle("cm");
-  mg.SetMinimum(-115.0);
-  mg.SetMaximum(115.0);
+  mg.SetMinimum(-axisRange);
+  mg.SetMaximum(axisRange);
   canvas.Modified();
   canvas.Update();
   canvas.SaveAs((baseName + ".png").c_str());

@@ -25,6 +25,19 @@
 // the simulated tracks (and hits), not of the plot; plot_tracks.h only uses it.
 constexpr double kTrackLength = 100.0;
 
+// Number of events to generate.
+constexpr int kNumEvents = 25;
+
+// Random number of tracks per event: 50% 1 track, 30% 2, 15% 3, 5% 4.
+inline int randomNumTracksPerEvent(std::mt19937& rng) {
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  const double r = u(rng);
+  if (r < 0.50) return 1;
+  if (r < 0.80) return 2;
+  if (r < 0.95) return 3;
+  return 4;
+}
+
 // A straight Monte-Carlo track: an emergence point (origin) and a direction.
 // The direction is always a unit vector (length 1).
 struct McTrack {

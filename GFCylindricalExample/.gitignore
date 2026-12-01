@@ -1,4 +1,4 @@
 # Build directory and generated visualization output
 build/
-tracks_cylinder.png
-tracks_cylinder.pdf
+tracks_cylinder*.png
+tracks_cylinder*.pdf
