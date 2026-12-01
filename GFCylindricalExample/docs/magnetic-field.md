@@ -1,19 +1,26 @@
 # Magnetic Field
 
-**Decision:** the field is a run setting `kBFieldZ` (Tesla) in `GFCylindricalExample.cpp`, wired into `genfit::ConstField(0, 0, kBFieldZ)`. **Default: 0** — tracks stay straight lines.
+**Decision:** the field is a run setting `kBFieldZKGauss` in `GFCylindricalExample.cpp`, wired into `genfit::ConstField(0, 0, kBFieldZKGauss)`. **Unit: kGauss** — GenFit's `AbsBField` interface works in kGauss (10 kGauss = 1 Tesla); the value is *not* Tesla. **Default: 0** — tracks stay straight lines.
 
-**Caveats (documented in the code):**
-- The Monte-Carlo truth is generated as straight lines, so with B ≠ 0 the truth is no longer exact; the analytic cylinder-exit cross-check is therefore only performed for B = 0.
-- With B = 0 the hits carry no information on q/p; the fitted momentum is only constrained by the seed prior. With B ≠ 0, q/p becomes measurable from the curvature.
+**What B ≠ 0 changes (all implemented, all using the same GenFit propagator for truth and fit):**
 
-**Measured (200 events, 325 tracks, all fits converge in both cases):**
+- The **Monte-Carlo truth is a helix**: `makeTruthGenFitTrack` (genfit_tracks.h) seeds an `RKTrackRep` with the true charge and momentum at the vertex; hits are placed on it by stepping with `extrapolateBy` (hits.h), and the plotted trajectory by `sampleTruthTrajectory`.
+- The **seed is a three-point helix fit** (first/middle/last smeared hit) with a charge hypothesis from the rotation sense — see docs/track-seed.md.
+- The **residual/pull** are unchanged in definition (read-out plane, 5D u/v) and now compare helix to helix.
+- The cylinder-exit cross-check of the seed is only done for B = 0 (analytic); for B ≠ 0 the truth exit and the fitted-trajectory crossing check are done by stepping the GenFit state.
+- With B = 0 the hits carry no q/p information (fitted momentum is only the seed prior, not physics); with B ≠ 0, q/p becomes measurable from the curvature.
 
-| quantity | B = 0 | B = 1.5 T |
+**Measured (2000 events, 3449 tracks, `genfit:02-03-00-2` image):**
+
+| quantity | B = 0 | B = 15 kGauss (1.5 T) |
 |---|---|---|
-| residual U mean / RMS | +0.0009 / 0.021 cm | +0.0012 / 0.032 cm |
-| residual V mean / RMS | −0.0016 / 0.031 cm | −0.0016 / 0.031 cm |
-| pull U RMS | 1.006 | 1.005 |
-| pull V RMS | 1.003 | 1.003 |
-| p-value mean (expect ≈ 0.5) | 0.498 | 0.512 |
+| fits converged | 3449/3449 | 3449/3449 |
+| residual U mean ± err / RMS | −1.4e-5 ± 3.4e-4 / 0.020 cm | −2.8e-4 ± 4.2e-4 / 0.025 cm |
+| residual V mean ± err / RMS | +5.1e-5 ± 3.5e-4 / 0.021 cm | −1.9e-4 ± 4.8e-4 / 0.028 cm |
+| pull U mean / RMS | +0.001 / 0.992 | −0.011 / 0.997 |
+| pull V mean / RMS | +0.003 / 1.014 | −0.003 / 1.011 |
+| p-value mean (expect ≈ 0.5) | 0.492 | 0.505 |
+| vertex pull RMS (x/y/z) | 1.01 / 1.03 / 0.99 | 1.16 / 1.23 / 1.03 |
+| fitted tracks not crossing cylinder | 176 | 3 |
 
-**Interpretation:** pulls stay at width ≈ 1 with and without the field, i.e. the fitted covariances remain consistent. The residual U RMS grows at 1.5 T because the (straight-line) truth is no longer exact while the fitted track follows the field — the expected behavior, not a fit problem.
+**Interpretation:** with a proper helix truth and helix seed, the track pulls stay at width ≈ 1 and centered at 0 in the field too — the fitted covariances remain consistent, and q/p is actually measured. The residual RMS grows slightly (0.020 → 0.025–0.028 cm), as expected for curved tracks. The vertex pulls in x/y widen to ≈ 1.2 at 1.5 T: with B ≠ 0 the stand-in vertex fit is a linearization around each track's POCA (the helix is only locally straight there), so its covariance is optimistic — a documented limitation of the stand-in, not of the track fits (GFRave would do the full helix-aware vertex fit once the image ships it).

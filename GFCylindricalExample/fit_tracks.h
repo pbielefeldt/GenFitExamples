@@ -3,8 +3,8 @@
 
 // Fitting: the Monte-Carlo truth tracks stay untouched; the hits are turned
 // into GenFit measurements and a genfit::Track (with the Runge-Kutta track
-// rep, seeded from the first/last hit — see genfit_tracks.h) is fitted to
-// them with a Kalman fitter.
+// rep, seeded from the hits — see genfit_tracks.h) is fitted to them with a
+// Kalman fitter.
 
 #include <random>
 #include <vector>
@@ -49,22 +49,26 @@ inline std::vector<genfit::SpacepointMeasurement*> makeSmearedMeasurements(
   return measurements;
 }
 
-// Add the measurements to the GenFit track as TrackPoints and fit with the
-// Runge-Kutta track rep using a Kalman fitter with reference track. Returns
-// true if the fit converged. The track takes ownership of the measurements
-// once they are inserted.
-inline bool fitTrackToMeasurements(
+// Add the measurements to the GenFit track as TrackPoints. The track takes
+// ownership of the measurements once they are inserted — call this right
+// after creating them so they cannot leak if a later step is skipped.
+inline void insertMeasurementsAsPoints(
     genfit::Track& track,
     const std::vector<genfit::SpacepointMeasurement*>& measurements) {
   for (genfit::SpacepointMeasurement* m : measurements) {
     track.insertPoint(new genfit::TrackPoint(m, &track)); // track takes ownership
   }
+}
 
+// Fit the GenFit track (Runge-Kutta rep) to its measurements with a Kalman
+// fitter with reference track. Returns true if the fit converged. A failed
+// fit must not kill the program, so GenFit exceptions are caught here.
+inline bool fitTrack(genfit::Track& track) {
   genfit::KalmanFitterRefTrack fitter;
   try {
     fitter.processTrack(&track);
   } catch (genfit::Exception&) {
-    return false; // a failed fit must not kill the program
+    return false;
   }
   return track.getFitStatus()->isFitConverged();
 }

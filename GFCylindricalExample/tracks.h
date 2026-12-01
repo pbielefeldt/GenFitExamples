@@ -1,9 +1,14 @@
 #ifndef GFCYLINDRICAL_EXAMPLE_TRACKS_H
 #define GFCYLINDRICAL_EXAMPLE_TRACKS_H
 
-// Monte-Carlo ("truth") straight-line tracks emerging from the cylindrical
-// target. The Mc prefix distinguishes them from GenFit's own classes
-// (genfit::Track, TVector3) used elsewhere in this example.
+// Monte-Carlo ("truth") tracks emerging from the cylindrical target. The Mc
+// prefix distinguishes them from GenFit's own classes (genfit::Track,
+// TVector3) used elsewhere in this example.
+//
+// An McTrack holds the track parameters at the emergence point (origin,
+// direction, momentum magnitude, charge). The true trajectory is obtained
+// by propagating these with GenFit's own propagator (makeTruthGenFitTrack in
+// genfit_tracks.h): a straight line for B = 0, a helix for B != 0.
 //
 // Simplifications accepted for this simplified test (deliberately ignored):
 //  - Beam geometry: the target is thought of as illuminated by a beam, but
@@ -11,8 +16,8 @@
 //    equally likely to be the emergence point of a track.
 //  - Beam weakening: the beam is not attenuated while passing through the
 //    target, so the emergence points stay uniform along the beam axis too.
-//  - Material effects of the target: tracks are ideal straight lines, i.e.
-//    no scattering, energy loss, or secondary interactions in the target.
+//  - Material effects of the target: no scattering, energy loss, or
+//    secondary interactions in the target (vacuum everywhere).
 
 #include <cmath>
 #include <random>
@@ -35,12 +40,14 @@ inline int randomNumTracksPerEvent(std::mt19937& rng) {
   return 4;
 }
 
-// A straight Monte-Carlo track: an emergence point (origin), a direction
-// (unit vector) and a momentum magnitude in GeV/c.
+// A Monte-Carlo track at its emergence point: an origin, a direction (unit
+// vector), a momentum magnitude in GeV/c and a charge (+-1). With B = 0 the
+// charge has no effect; with B != 0 it sets the rotation sense of the helix.
 struct McTrack {
   McPoint3D origin;
   McPoint3D direction;
   double momMag = 1.0; // GeV/c
+  int charge = +1;
 };
 
 // Draw a random direction uniform in 4*pi (isotropic, all directions
@@ -68,14 +75,17 @@ inline McPoint3D randomVertexInCylinder(std::mt19937& rng) {
 }
 
 // Draw a random track emerging from a given vertex: direction uniform in
-// 4*pi, momentum magnitude uniform in [kMomMin, kMomMax] GeV/c.
-// Caveat: assuming uncorrelated random momenta for the products of one
-// collision is inherently unphysical — this is a simplification for the
-// test setup, not a physics model.
+// 4*pi, momentum magnitude uniform in [kMomMin, kMomMax] GeV/c and a random
+// charge (+-1, 50/50).
+// Caveat: assuming uncorrelated random momenta and charges for the products
+// of one collision is inherently unphysical — this is a simplification for
+// the test setup, not a physics model.
 inline McTrack randomTrackFromVertex(const McPoint3D& vertex,
                                      std::mt19937& rng) {
   std::uniform_real_distribution<double> momDist(kMomMin, kMomMax);
-  return McTrack{vertex, randomDirection4Pi(rng), momDist(rng)};
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  const int charge = (u(rng) < 0.5) ? +1 : -1;
+  return McTrack{vertex, randomDirection4Pi(rng), momDist(rng), charge};
 }
 
 // The surface of the finite cylinder that a straight track leaves through.
@@ -87,6 +97,8 @@ struct CylinderExit {
 };
 
 // Forward exit point of a straight track from the finite cylinder.
+// Only valid for B = 0 (straight lines); with a magnetic field the exit is
+// found by stepping the truth/fitted GenFit state instead (see the main file).
 //
 // GenFit's extrapolateToCylinder only sees an *infinite* cylinder and
 // returns its nearest crossing, which can lie behind the track. Since our

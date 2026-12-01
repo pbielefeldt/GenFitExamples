@@ -3,8 +3,9 @@
 
 // Visualization of the generated tracks with ROOT: the cylindrical target is
 // drawn as a wireframe (two rims + longitudinal lines), every track as a
-// straight segment cut off after kTrackLength cm, and the hits as dots in the
-// track's color. The canvas is saved as <baseName>.png and <baseName>.pdf.
+// polyline through its sampled true trajectory (straight for B = 0, curved
+// for B != 0), and the hits as dots in the track's color. The canvas is
+// saved as <baseName>.png and <baseName>.pdf.
 //
 // ROOT's native 3D rendering is unreliable in batch mode (e.g. inside a
 // container without a display), so we do a simple orthographic 3D -> 2D
@@ -67,10 +68,11 @@ inline void addHitMarkers(TMultiGraph& mg, const std::vector<McHit>& hits,
   mg.Add(hitGraph, "P");
 }
 
-// Draw the cylinder wireframe, one segment per track, and the hits as markers.
-// axisRange sets the +/- range of both axes in cm (use a small value for a
-// zoomed view of the target region).
+// Draw the cylinder wireframe, one polyline per track trajectory, and the
+// hits as markers. axisRange sets the +/- range of both axes in cm (use a
+// small value for a zoomed view of the target region).
 inline void drawTracks(const std::vector<McTrack>& tracks,
+                       const std::vector<std::vector<McPoint3D>>& trajectories,
                        const std::vector<std::vector<McHit>>& allHits,
                        const std::string& baseName, double axisRange = 115.0) {
   gROOT->SetBatch(kTRUE); // no display needed, e.g. inside a container
@@ -106,23 +108,26 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
     addSegment(mg, bottom, top, cylinderColor);
   }
 
-  // --- one track segment per track, cut off after kTrackLength cm ---
+  // --- one polyline per track, through its sampled trajectory ---
   const int colorWheel[] = {kBlue,        kRed,         kGreen + 2, kMagenta,
                             kOrange + 1,  kCyan + 1,    kViolet,    kAzure + 2};
   constexpr int kNumColors = sizeof(colorWheel) / sizeof(colorWheel[0]);
 
   for (std::size_t i = 0; i < tracks.size(); ++i) {
-    const McTrack& t = tracks[i];
-    const McPoint3D end{t.origin.x + kTrackLength * t.direction.x,
-                        t.origin.y + kTrackLength * t.direction.y,
-                        t.origin.z + kTrackLength * t.direction.z};
-    addSegment(mg, t.origin, end, colorWheel[i % kNumColors]);
-    addHitMarkers(mg, allHits.at(i), colorWheel[i % kNumColors]);
+    const int color = colorWheel[i % kNumColors];
+    const std::vector<McPoint3D>& traj = trajectories.at(i);
+    for (std::size_t j = 1; j < traj.size(); ++j) {
+      addSegment(mg, traj[j - 1], traj[j], color);
+    }
+    addHitMarkers(mg, allHits.at(i), color);
   }
 
   // Draw everything on a square 2D canvas (equal axis ranges, so the
-  // projection is not squashed). Note: for a TMultiGraph the range must be
-  // set on both axes explicitly — SetMinimum/SetMaximum only affect Y.
+  // projection is not squashed). Note: for a TMultiGraph the X range is set
+  // with GetXaxis()->SetLimits, but the Y range only with
+  // SetMinimum/SetMaximum (GetYaxis()->SetLimits has no effect on what is
+  // drawn) — set both, otherwise a "zoomed" view still spans the full range
+  // on one axis and looks stretched.
   TCanvas canvas("canvas", "Tracks in the cylindrical target", 900, 900);
   mg.Draw("A");
   mg.SetTitle(("Tracks emerging from the cylindrical target (cut at " +
@@ -131,7 +136,8 @@ inline void drawTracks(const std::vector<McTrack>& tracks,
   mg.GetXaxis()->SetTitle("cm");
   mg.GetYaxis()->SetTitle("cm");
   mg.GetXaxis()->SetLimits(-axisRange, axisRange);
-  mg.GetYaxis()->SetLimits(-axisRange, axisRange);
+  mg.SetMinimum(-axisRange);
+  mg.SetMaximum(axisRange);
   canvas.Modified();
   canvas.Update();
   canvas.SaveAs((baseName + ".png").c_str());
