@@ -99,6 +99,9 @@ struct CylinderExit {
 // Forward exit point of a straight track from the finite cylinder.
 // Only valid for B = 0 (straight lines); with a magnetic field the exit is
 // found by stepping the truth/fitted GenFit state instead (see the main file).
+// Note: for an origin *outside* the cylinder the first forward crossing is
+// the entry point, not an exit — this function is used for Monte-Carlo truth
+// tracks whose origin is always inside, so the result is a true exit there.
 //
 // GenFit's extrapolateToCylinder only sees an *infinite* cylinder and
 // returns its nearest crossing, which can lie behind the track. Since our

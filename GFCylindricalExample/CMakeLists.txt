@@ -22,3 +22,9 @@ target_link_libraries(GFCylindricalExample PRIVATE
     ROOT::Core ROOT::RIO ROOT::Hist ROOT::Graf ROOT::Gpad ROOT::Graf3d
     ROOT::Geom ROOT::MathCore ROOT::Physics
 )
+
+# Smoke tests via CTest: small event counts, with and without a magnetic
+# field (both are command-line options, see GFCylindricalExample.cpp).
+add_test(NAME GFCylindricalExample_B0    COMMAND GFCylindricalExample --events 100)
+add_test(NAME GFCylindricalExample_B15kG COMMAND GFCylindricalExample --events 100 --bfield 15.0)
+set_tests_properties(GFCylindricalExample_B0 GFCylindricalExample_B15kG PROPERTIES TIMEOUT 300)

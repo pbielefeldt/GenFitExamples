@@ -5,17 +5,22 @@
 //
 // NOTE: GFRave (GenFit's wrapper around the rave library) is the intended
 // vertex fitter, but the docker.io/pbielefeldt/genfit:02-03-00-2 image does
-// NOT ship GFRave (no rave library). As a stand-in we use a simple analytic
-// vertex fit: the vertex is the least-squares common point of the tracks,
-// weighted by each track's position covariance at its read-out plane. With
-// B = 0 the tracks are straight lines and this is exact; with B != 0 it is a
-// linearized approximation around each track's POCA (the helix is locally a
-// straight line there). Swap in GFRave once the image provides it.
+// NOT ship GFRave (no rave library). As a stand-in we use an iterative
+// least-squares fit: fitVertexSimple computes the weighted common point of
+// the tracks from per-track constraints (point, plane perpendicular to the
+// track, position covariance); fitVertexIterative then re-anchors each
+// fitted track at the current vertex estimate (extrapolateToPoint) and
+// repeats. The iteration is what makes the fit correct in a magnetic field,
+// where the true vertex can be far from a track's POCA to the Z axis and the
+// helix deviates from a straight line there. Swap in GFRave once the image
+// provides it.
 //
-// Unified definition (see docs/readout-plane.md): everything is anchored to
-// the Z (beam) axis. Each track contributes its POCA-to-Z point and its
-// read-out plane (perpendicular to the fitted track); the vertex is fitted
-// from those. For a single track the vertex degenerates to the track's POCA.
+// Unified definition (see docs/readout-plane.md): the initial constraints
+// are anchored to the Z (beam) axis (POCA to Z + plane perpendicular to the
+// fitted track); the iterations re-anchor at the vertex estimate itself. For
+// a single track the vertex degenerates to the track's POCA (rank-2
+// covariance, zero variance along the track) — callers should treat that as
+// "no vertex", not as a vertex fit.
 
 #include <vector>
 

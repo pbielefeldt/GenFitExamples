@@ -7,7 +7,8 @@
 - The **Monte-Carlo truth is a helix**: `makeTruthGenFitTrack` (genfit_tracks.h) seeds an `RKTrackRep` with the true charge and momentum at the vertex; hits are placed on it by stepping with `extrapolateBy` (hits.h), and the plotted trajectory by `sampleTruthTrajectory`.
 - The **seed is a three-point helix fit** (first/middle/last smeared hit) with a charge hypothesis from the rotation sense — see docs/track-seed.md.
 - The **residual/pull** are unchanged in definition (read-out plane, 5D u/v) and now compare helix to helix.
-- The cylinder-exit cross-check of the seed is only done for B = 0 (analytic); for B ≠ 0 the truth exit and the fitted-trajectory crossing check are done by stepping the GenFit state.
+- The truth exit from the finite cylinder and the fitted-trajectory crossing check: analytic for B = 0, stepping the GenFit state for B ≠ 0.
+- The field is a **command-line option** (`--bfield`, in kGauss), not a compile-time constant, so both branches are exercised without recompiling (the CTest suite runs both).
 - With B = 0 the hits carry no q/p information (fitted momentum is only the seed prior, not physics); with B ≠ 0, q/p becomes measurable from the curvature.
 
 **Measured (2000 events, 3449 tracks, `genfit:02-03-00-2` image):**

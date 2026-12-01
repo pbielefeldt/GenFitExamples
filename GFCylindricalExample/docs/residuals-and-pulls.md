@@ -6,7 +6,7 @@
 - Pull: residual divided by the fitted uncertainty in the same plane coordinate (√cov(3,3) / √cov(4,4) of the full `MeasuredStateOnPlane`).
 - Additionally the fit p-value (`FitStatus::getPVal()`) is collected per track.
 
-**Expectations:** residuals centered at 0 and not skewed (symmetric Gaussian hit smearing, unbiased fit); pulls centered at 0 with width 1 (validates the fitted covariance); p-values flat in [0,1] with mean ≈ 0.5.
+**Expectations:** residuals centered at 0 and not skewed (symmetric Gaussian hit smearing, unbiased fit); pulls centered at 0 with width 1 (validates the fitted covariance); p-values flat in [0,1] with mean ≈ 0.5 **only with a magnetic field** — at B = 0, q/p is unconstrained, so χ² has 2N−4 real degrees of freedom while GenFit reports NDF = 2N−5, and the p-value mean sits below 0.5 (expected effect, measured 0.492 at 2000 events; see CONTRIBUTING.md). The p-value histogram is saved to `pvalues.png/.pdf`.
 
 **Measured** (2000 events, 3449 tracks, B = 0, `genfit:02-03-00-2` image):
 

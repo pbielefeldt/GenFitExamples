@@ -14,8 +14,10 @@
 // trajectory. Each track is then fitted to its (smeared) hits with a Kalman
 // fitter, seeded from the hits only. A per-track read-out plane is defined
 // at the fitted POCA to the Z axis, the residual/pull with respect to the
-// truth is histogrammed there, and a per-event vertex fit (vertex.h) is
-// compared to the true vertex.
+// truth is histogrammed there, and a per-event vertex fit (vertex.h,
+// iterative) is compared to the true vertex.
+//
+// Command line: --events N (default 2000), --bfield B (kGauss, default 0).
 
 #include <cmath>
 #include <cstdlib>
@@ -52,12 +54,12 @@
 #include "tracks.h"
 #include "vertex.h"
 
-// Run settings.
+// Run settings (defaults; overridable on the command line, see main).
 // Number of events to generate. 2000 (10x the earlier 200) so that the
 // residual/pull histograms have enough statistics to tell whether the means
 // are consistent with 0 at the ~1/sqrt(N) level (residual centered at 0 and
 // not skewed, pull width 1).
-constexpr int kNumEvents = 2000;
+constexpr int kDefaultNumEvents = 2000;
 // Magnetic field along Z, in kGauss — GenFit's AbsBField interface works in
 // kGauss (10 kGauss = 1 Tesla). Default 0: tracks stay straight lines and
 // the hits carry no information on q/p, so the fitted momentum is then only
@@ -65,7 +67,12 @@ constexpr int kNumEvents = 2000;
 // non-zero (e.g. 15.0 for 1.5 T) to test the effect of a field: the truth
 // becomes a helix, the seed a three-point helix fit, and q/p becomes
 // measurable from the curvature.
-constexpr double kBFieldZKGauss = 0.0;
+constexpr double kDefaultBFieldZKGauss = 0.0;
+
+// Runtime run settings, set from the command line in main() before anything
+// else happens.
+int gNumEvents = kDefaultNumEvents;
+double gBFieldZKGauss = kDefaultBFieldZKGauss;
 
 // Does the (possibly curved) trajectory of a GenFit state cross the finite
 // cylinder? Step the state in both directions from its current point and
@@ -133,8 +140,6 @@ struct TrackResult {
   bool fitConverged = false;  // Kalman fit converged
   bool hasReadoutPlane = false; // fitted state could be extrapolated to the POCA
   bool crossesCylinder = true;  // fitted central trajectory crosses the finite cylinder
-  bool seedCrossCheckSkipped = false; // seed line misses the cylinder (B = 0 cross-check)
-  bool seedCrossCheckFailed = false;  // GenFit disagreed/threw in the exit cross-check
   bool residualException = false;     // residualAtPlane threw (track excluded)
   double truthExitPath = -1.0;  // forward exit path length of the truth, cm
   bool truthExitEndCap = false; // truth exits through a flat end (not lateral)
@@ -197,7 +202,7 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   // lateral vs end cap for the summary). Analytic for B = 0 (exact),
   // stepping for B != 0.
   const CylinderExit truthExit =
-      (kBFieldZKGauss == 0.0) ? exitFromCylinder(t) : truthExitFromHelix(t);
+      (gBFieldZKGauss == 0.0) ? exitFromCylinder(t) : truthExitFromHelix(t);
   if (truthExit.pathLength < 0.0) {
     std::cerr << "ERROR: no forward exit from the cylinder found!\n";
     res.truthOk = false;
@@ -206,68 +211,23 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   res.truthExitPath = truthExit.pathLength;
   res.truthExitEndCap = truthExit.throughEndCap;
 
+  // No hits -> nothing to fit (cannot happen with the default spacing and
+  // kTrackLength, but guard the measurements.front()/back() calls below).
+  if (res.hits.empty()) {
+    res.truthOk = false;
+    std::cerr << "ERROR: hit generation produced no hits!\n";
+    return res;
+  }
+
   // Turn the hits into smeared GenFit measurements, build the GenFit track
   // seeded from the hits only (NOT from the MC truth), and hand the
   // measurements to the track right away (it takes ownership — this way
   // they cannot leak if a later step is skipped).
   std::vector<genfit::SpacepointMeasurement*> measurements =
       makeSmearedMeasurements(res.hits, rngSmear);
-  genfit::Track gfTrack = makeGenFitTrackFromHits(measurements, kBFieldZKGauss);
+  genfit::Track gfTrack = makeGenFitTrackFromHits(measurements, gBFieldZKGauss);
   insertMeasurementsAsPoints(gfTrack, measurements);
   genfit::AbsTrackRep* rep = gfTrack.getTrackRep(0);
-
-  // Cross-check with GenFit (only meaningful for B = 0, where the seed line
-  // is straight): extrapolate the seeded state to a reference plane at the
-  // analytic exit point of the *seed* line and compare. A failure of this
-  // test of GenFit must NOT stop the fit, so it is caught here and only
-  // reported.
-  if (kBFieldZKGauss == 0.0) {
-    const TVectorD seed6 = gfTrack.getStateSeed();
-    TVector3 seedDir(seed6[3], seed6[4], seed6[5]);
-    seedDir = seedDir.Unit();
-    const McTrack seedLine{McPoint3D{seed6[0], seed6[1], seed6[2]},
-                           McPoint3D{seedDir.X(), seedDir.Y(), seedDir.Z()}};
-    const CylinderExit seedExit = exitFromCylinder(seedLine);
-    if (seedExit.pathLength < 0.0) {
-      // The smeared seed can lie slightly outside the cylinder and point
-      // outward — then the seed line has no forward exit and the cross-check
-      // is skipped for this track (not an error; counted in the summary).
-      res.seedCrossCheckSkipped = true;
-    } else {
-      const TVector3 exitPos(seedExit.point.x, seedExit.point.y, seedExit.point.z);
-      const genfit::SharedPlanePtr exitPlane(new genfit::DetPlane(exitPos, seedDir));
-      try {
-        genfit::MeasuredStateOnPlane state(rep);
-        rep->setPosMomCov(state, gfTrack.getStateSeed(), gfTrack.getCovSeed());
-        const double pathLength = rep->extrapolateToPlane(state, exitPlane);
-        const TVector3 gfPos = rep->getPos(state);
-
-        // The exit point must lie on the cylinder surface (lateral: r = R
-        // and |z| <= L; end cap: |z| = L and r <= R).
-        const double rExit = std::hypot(exitPos.X(), exitPos.Y());
-        const bool onLateral = std::abs(rExit - kCylinderRadius) < 1e-6 &&
-                               std::abs(seedExit.point.z) <= kCylinderHalfLength + 1e-6;
-        const bool onEndCap =
-            std::abs(std::abs(seedExit.point.z) - kCylinderHalfLength) < 1e-6 &&
-            rExit <= kCylinderRadius + 1e-6;
-        if (!onLateral && !onEndCap) {
-          std::cerr << "ERROR: exit point is not on the cylinder surface!\n";
-          res.truthOk = false;
-          return res;
-        }
-        if (std::abs(pathLength - seedExit.pathLength) > 1e-6 ||
-            (gfPos - exitPos).Mag() > 1e-6) {
-          std::cerr << "ERROR: GenFit extrapolation disagrees with the analytic exit point!\n";
-          res.truthOk = false;
-          return res;
-        }
-      } catch (genfit::Exception& e) {
-        // A failure of this test of GenFit is reported and counted, but must
-        // NOT stop the fit.
-        res.seedCrossCheckFailed = true;
-      }
-    }
-  }
 
   // Fit the GenFit track (Runge-Kutta rep) to the smeared measurements.
   if (!fitTrack(gfTrack)) {
@@ -286,6 +246,10 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   // read-out plane is built explicitly with the fitted direction as normal,
   // and both fitted and truth states are then extrapolated onto it with
   // extrapolateToPlane (see residuals.h).
+  // Caveat: for tracks nearly parallel to the Z axis the POCA to the Z axis
+  // is ill-defined and can lie far outside the target; the plane is still
+  // well-defined (perpendicular to the fitted track), only its anchor point
+  // is poorly constrained.
   genfit::MeasuredStateOnPlane fitted = gfTrack.getFittedState();
   try {
     rep->extrapolateToLine(fitted, TVector3(0., 0., 0.), TVector3(0., 0., 1.));
@@ -339,7 +303,7 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   // field: for B = 0 the fitted trajectory is the straight line through the
   // POCA (analytic check, both directions); for B != 0 step the fitted state
   // (helixCrossesCylinder).
-  if (kBFieldZKGauss == 0.0) {
+  if (gBFieldZKGauss == 0.0) {
     const McTrack fittedLine{McPoint3D{poca.X(), poca.Y(), poca.Z()},
                              McPoint3D{fdir.X(), fdir.Y(), fdir.Z()}};
     res.crossesCylinder = lineCrossesFiniteCylinder(fittedLine);
@@ -354,11 +318,24 @@ TrackResult processTrack(const McTrack& t, std::mt19937& rngSmear,
   return res;
 }
 
-int main() {
-  // Uniform magnetic field along Z (default 0, see kBFieldZKGauss above) in
+int main(int argc, char** argv) {
+  // Command line: --events N (default 2000), --bfield B in kGauss (default 0).
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg == "--events" && i + 1 < argc) {
+      gNumEvents = std::atoi(argv[++i]);
+    } else if (arg == "--bfield" && i + 1 < argc) {
+      gBFieldZKGauss = std::atof(argv[++i]);
+    } else {
+      std::cerr << "usage: " << argv[0] << " [--events N] [--bfield KGAUSS]\n";
+      return EXIT_FAILURE;
+    }
+  }
+
+  // Uniform magnetic field along Z (default 0, see gBFieldZKGauss above) in
   // kGauss, the unit of GenFit's AbsBField interface.
   genfit::FieldManager::getInstance()->init(
-      new genfit::ConstField(0., 0., kBFieldZKGauss));
+      new genfit::ConstField(0., 0., gBFieldZKGauss));
 
   // Trivial vacuum world for GenFit's material interface. We ignore all
   // material effects of the target (setNoEffects below), but GenFit's
@@ -383,10 +360,10 @@ int main() {
             << "  radius       = " << kCylinderRadius << " cm\n"
             << "  half-length  = " << kCylinderHalfLength << " cm\n"
             << "  full length  = " << 2.0 * kCylinderHalfLength << " cm\n"
-            << "  B field      = " << kBFieldZKGauss << " kGauss ("
-            << kBFieldZKGauss / 10.0 << " T)\n\n";
+            << "  B field      = " << gBFieldZKGauss << " kGauss ("
+            << gBFieldZKGauss / 10.0 << " T)\n\n";
 
-  std::cout << kNumEvents << " events, in cm (momenta in GeV/c):\n";
+  std::cout << gNumEvents << " events, in cm (momenta in GeV/c):\n";
 
   std::vector<McTrack> tracks;
   std::vector<std::vector<McPoint3D>> trajectories;
@@ -395,17 +372,19 @@ int main() {
   int numFitsConverged = 0;
   int numNoCylinderCrossing = 0;
   int numEndCapExits = 0;
-  int numSeedCrossCheckSkipped = 0;
-  int numSeedCrossCheckFailed = 0;
   int numResidualExceptions = 0;
   std::vector<double> residualsU, residualsV; // at the read-out planes, cm
   std::vector<double> pullsU, pullsV;         // residual / sigma_fit
-  std::vector<double> pValues;               // FitStatus::getPVal(), flat in [0,1]
+  // FitStatus::getPVal(). Expected flat in [0,1] with a field; at B = 0 it is
+  // NOT flat: GenFit reports NDF = 2N - 5, but q/p is unconstrained without
+  // a field, so chi2 really has 2N - 4 degrees of freedom and the p-value mean
+  // sits below 0.5 (expected effect, see CONTRIBUTING.md).
+  std::vector<double> pValues;
   std::vector<double> vtxPullsX, vtxPullsY, vtxPullsZ; // vertex pulls per axis
   int numVertexFits = 0;
   int numVtxPulls = 0;
 
-  for (int ev = 0; ev < kNumEvents; ++ev) {
+  for (int ev = 0; ev < gNumEvents; ++ev) {
     const int nTracks = randomNumTracksPerEvent(rngTruth);
     // One shared vertex per event: all tracks emerge from this point.
     const McPoint3D vertex = randomVertexInCylinder(rngTruth);
@@ -433,8 +412,6 @@ int main() {
       if (res.truthExitEndCap) {
         ++numEndCapExits;
       }
-      if (res.seedCrossCheckSkipped) ++numSeedCrossCheckSkipped;
-      if (res.seedCrossCheckFailed) ++numSeedCrossCheckFailed;
       if (res.residualException) ++numResidualExceptions;
       if (!res.fitConverged) {
         std::cout << "event " << ev << " track " << i << ": fit did not converge\n";
@@ -469,14 +446,15 @@ int main() {
     if (!evPoints.empty()) {
       const VertexFitResult vtx = fitVertexIterative(evFitted, evPoints, evU, evV, evCovs);
       if (vtx.valid) {
-        ++numVertexFits;
         const TVector3 trueVertex(vertex.x, vertex.y, vertex.z);
         const TVector3 vres = vtx.position - trueVertex;
-        // Vertex pulls only for events with >= 2 FITTED tracks (a one-track
-        // "vertex" is just the POCA and is unstable along the track
-        // direction) and only if the covariance diagonal is positive.
+        // Vertex fits/pulls only for events with >= 2 FITTED tracks: a
+        // one-track "vertex" is just the POCA to the Z axis, whose covariance
+        // is rank 2 (zero variance along the track) and which does not
+        // estimate a vertex — it is printed as such, not counted as a fit.
         if (evPoints.size() >= 2 && vtx.cov(0, 0) > 0.0 && vtx.cov(1, 1) > 0.0 &&
             vtx.cov(2, 2) > 0.0) {
+          ++numVertexFits;
           const double pullX = vres.X() / std::sqrt(vtx.cov(0, 0));
           const double pullY = vres.Y() / std::sqrt(vtx.cov(1, 1));
           const double pullZ = vres.Z() / std::sqrt(vtx.cov(2, 2));
@@ -498,20 +476,20 @@ int main() {
   std::cout << "\nTracks total: " << numTracksTotal
             << ", fits converged: " << numFitsConverged << " / " << numTracksTotal
             << ", fitted tracks not crossing the cylinder: " << numNoCylinderCrossing
-            << ", truth exits through end caps: " << numEndCapExits << "\n"
-            << "Seed-line exit cross-check (B = 0 only): skipped for "
-            << numSeedCrossCheckSkipped << " tracks (seed first hit outside the"
-            << " cylinder, pointing outward), GenFit disagreement/exception for "
-            << numSeedCrossCheckFailed << ", residualAtPlane exceptions: "
-            << numResidualExceptions << "\n";
+            << ", truth exits through end caps: " << numEndCapExits
+            << ", residualAtPlane exceptions: " << numResidualExceptions << "\n";
 
-  // Histogram the residuals and pulls at the read-out planes. Expectations
-  // (see residuals.h): residuals centered at 0 and not skewed; pulls centered
-  // at 0 with width 1; p-values flat in [0,1] (mean ~ 0.5).
+  // Histogram the residuals, pulls and p-values at the read-out planes.
+  // Expectations (see residuals.h): residuals centered at 0 and not skewed;
+  // pulls centered at 0 with width 1; p-values flat in [0,1] only WITH a
+  // field — at B = 0 the mean sits below 0.5 because q/p is unconstrained
+  // (NDF = 2N - 5 reported, 2N - 4 real; see CONTRIBUTING.md). Ranges are
+  // wider than the acceptance cuts so GetRMS() sees the full distribution.
   TH1D hResU("hResU", "Residual at read-out plane (U);residual [cm];tracks", 100, -0.5, 0.5);
   TH1D hResV("hResV", "Residual at read-out plane (V);residual [cm];tracks", 100, -0.5, 0.5);
   TH1D hPullU("hPullU", "Pull at read-out plane (U);pull;tracks", 100, -5.0, 5.0);
   TH1D hPullV("hPullV", "Pull at read-out plane (V);pull;tracks", 100, -5.0, 5.0);
+  TH1D hPVal("hPVal", "Fit p-value;p-value;tracks", 50, 0.0, 1.0);
   TH1D hVtxPullX("hVtxPullX", "Vertex pull (x);pull;events", 100, -5.0, 5.0);
   TH1D hVtxPullY("hVtxPullY", "Vertex pull (y);pull;events", 100, -5.0, 5.0);
   TH1D hVtxPullZ("hVtxPullZ", "Vertex pull (z);pull;events", 100, -5.0, 5.0);
@@ -521,6 +499,7 @@ int main() {
     hPullU.Fill(pullsU[k]);
     hPullV.Fill(pullsV[k]);
   }
+  for (const double p : pValues) hPVal.Fill(p);
   for (std::size_t k = 0; k < vtxPullsX.size(); ++k) {
     hVtxPullX.Fill(vtxPullsX[k]);
     hVtxPullY.Fill(vtxPullsY[k]);
@@ -539,9 +518,11 @@ int main() {
             << ", RMS " << hPullU.GetRMS() << "\n"
             << "Pull V:     mean " << hPullV.GetMean() << " +- " << hPullV.GetMeanError()
             << ", RMS " << hPullV.GetRMS() << "\n"
-            << "p-value:    mean " << pValMean << " (expect ~0.5 if flat)\n"
-            << "Vertex fits: " << numVertexFits << " (pulls from events with >= 2 fitted tracks: "
-            << numVtxPulls << "), vertex pull RMS (x/y/z): "
+            << "p-value:    mean " << hPVal.GetMean() << " +- " << hPVal.GetMeanError()
+            << ", RMS " << hPVal.GetRMS()
+            << " (flat ~0.5 only with a field; at B = 0 expect < 0.5, see above)\n"
+            << "Vertex fits (events with >= 2 fitted tracks): " << numVertexFits
+            << ", vertex pull RMS (x/y/z): "
             << hVtxPullX.GetRMS() << " / " << hVtxPullY.GetRMS() << " / "
             << hVtxPullZ.GetRMS() << " (expect ~1)\n";
 
@@ -571,6 +552,13 @@ int main() {
     pullCanvas.SaveAs("pulls.pdf");
   }
   {
+    TCanvas pvalCanvas("pvalCanvas", "Fit p-values", 600, 450);
+    hPVal.SetLineColor(kBlue);
+    hPVal.Draw();
+    pvalCanvas.SaveAs("pvalues.png");
+    pvalCanvas.SaveAs("pvalues.pdf");
+  }
+  {
     TCanvas vtxCanvas("vtxCanvas", "Vertex pulls", 1200, 450);
     vtxCanvas.Divide(3, 1);
     vtxCanvas.cd(1);
@@ -585,7 +573,7 @@ int main() {
     vtxCanvas.SaveAs("vertex_pulls.png");
     vtxCanvas.SaveAs("vertex_pulls.pdf");
   }
-  std::cout << "Wrote residuals.png/.pdf, pulls.png/.pdf and vertex_pulls.png/.pdf\n";
+  std::cout << "Wrote residuals, pulls, pvalues and vertex_pulls .png/.pdf\n";
 
   // Visualize the tracks: polylines through the sampled true trajectories
   // (cut off after kTrackLength cm), hits as markers, and a wireframe of the

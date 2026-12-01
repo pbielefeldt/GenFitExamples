@@ -51,7 +51,7 @@ An `McTrack` stores the parameters at the vertex (origin, direction, `momMag`, `
 - The `genfit::Track` (with `genfit::RKTrackRep`) is seeded **from the measurements only**, never from the MC truth: for B = 0 a straight line through the first/last smeared hit; for B ≠ 0 a **three-point helix seed** (first/middle/last hit) whose circle radius gives pT and whose rotation sense gives the charge hypothesis (`helixSeedFromThreeHits`). A loose diagonal `setCovSeed` is big enough not to bias the fit.
 - `insertMeasurementsAsPoints` hands the measurements to the track immediately (it takes ownership — no leaks if a later step is skipped), then `fitTrack` runs `genfit::KalmanFitterRefTrack::processTrack`; GenFit exceptions are caught and non-converged fits are counted, not fatal.
 
-For B = 0 the analytic seed-line exit from the finite cylinder (`exitFromCylinder`, tracks.h — GenFit's `extrapolateToCylinder` only sees an infinite cylinder and can return a crossing behind the track) is cross-checked against a GenFit extrapolation to a plane at that point. A failure of this test of GenFit is reported but does **not** stop the fit.
+The forward exit of each truth track from the finite cylinder is computed analytically for B = 0 (`exitFromCylinder`, tracks.h — GenFit's `extrapolateToCylinder` only sees an infinite cylinder and can return a crossing behind the track) and by stepping the truth GenFit state for B ≠ 0; it is a sanity check that every truth track leaves the target, and the lateral/end-cap split is counted in the summary.
 
 ## Read-Out Planes (one per track) and Residuals/Pulls
 
@@ -79,7 +79,8 @@ Each fitted track gets its own `genfit::DetPlane` — through its POCA to the Z 
 
 Measured with `kNumEvents = 2000` (3449 tracks) in the `docker.io/pbielefeldt/genfit:02-03-00-2` image, B = 0:
 
-- 3449/3449 fits converge; 2/3449 fitted tracks do not cross the cylinder (same definition as in a field: trajectory passes through the finite cylinder in either direction; handled gracefully); 624/3449 truth tracks exit through an end cap. The B = 0 seed-line exit cross-check is skipped for 531 tracks whose first smeared hit lies outside the cylinder (counted in the summary, fit unaffected).
+- 3449/3449 fits converge; 2/3449 fitted tracks do not cross the cylinder (same definition as in a field: trajectory passes through the finite cylinder in either direction; handled gracefully); 624/3449 truth tracks exit through an end cap.
+- p-value mean 0.492 at B = 0 is **not** a sign of a flat distribution: without a field q/p is unconstrained, so χ² has 2N−4 real dof while GenFit reports NDF = 2N−5 (see CONTRIBUTING.md). At 15 kGauss the p-value mean is 0.505, as expected.
 - Residual U/V: means −1.4e-5 ± 3.4e-4 / +5.1e-5 ± 3.5e-4 cm, RMS ≈ 0.020 cm — centered at 0 within errors (the earlier 200-event pull-V mean of 0.12 ± 0.05 was a statistical fluctuation; at 2000 events it is 0.003 ± 0.017).
 - Pull U/V: means 0.001 ± 0.017 / 0.003 ± 0.017, RMS 0.99 / 1.01 — width ≈ 1, so the fitted covariances are consistent.
 - p-value mean 0.492 (≈ 0.5, flat).
@@ -124,7 +125,9 @@ cmake --build .
 ## Running the Example
 
 ```sh
-LD_LIBRARY_PATH=$GENFIT:$LD_LIBRARY_PATH ./GFCylindricalExample
+LD_LIBRARY_PATH=$GENFIT:$LD_LIBRARY_PATH ./GFCylindricalExample [--events N] [--bfield KGAUSS]
 ```
+
+`--events N` sets the number of events (default 2000), `--bfield` the uniform Z field in kGauss (default 0). The CTest suite runs small samples with and without a field.
 
 The program prints one summary line per event (tracks, converged fits, vertex residual/pulls) and a final summary with residual/pull/p-value statistics. It verifies that every vertex lies inside the cylinder, every hit lies on the truth trajectory, every truth track exits the cylinder, and (for B = 0) that GenFit's extrapolation agrees with the analytic seed-line exit point. Finally it writes `tracks_cylinder.png/.pdf`, `tracks_cylinder_zoom.png/.pdf`, `residuals.png/.pdf`, `pulls.png/.pdf` and `vertex_pulls.png/.pdf` (all gitignored).

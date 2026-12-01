@@ -129,10 +129,20 @@ inline bool helixSeedFromThreeHits(
 
   // Polar angle from the first->last hit: tan(theta) = (xy arc length) / |dz|.
   // The xy arc (R * dphi) is used, not the chord — at low pT the chord is
-  // clearly shorter than the arc and would underestimate theta and p.
+  // clearly shorter than the arc and would underestimate theta and p. The
+  // turning angle dphi is unwrapped through the middle point (sum of the two
+  // wrapped segment angles), so it is correct beyond half a turn, unlike a
+  // single atan2 of the endpoints (which would alias at |dphi| > pi).
   const double dz = z3 - z1;
-  const double dphi = std::atan2((x1 - cx) * (y3 - cy) - (y1 - cy) * (x3 - cx),
-                                 (x1 - cx) * (x3 - cx) + (y1 - cy) * (y3 - cy));
+  const auto wrapPi = [](double a) {
+    while (a > kPi) a -= 2.0 * kPi;
+    while (a <= -kPi) a += 2.0 * kPi;
+    return a;
+  };
+  const double phi1 = std::atan2(y1 - cy, x1 - cx);
+  const double phi2 = std::atan2(y2 - cy, x2 - cx);
+  const double phi3 = std::atan2(y3 - cy, x3 - cx);
+  const double dphi = wrapPi(phi2 - phi1) + wrapPi(phi3 - phi2);
   const double dxy = R * std::abs(dphi);
   double sinTheta, cosTheta;
   if (std::abs(dz) < 1e-12) { // motion perpendicular to z
