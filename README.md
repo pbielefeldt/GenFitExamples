@@ -29,7 +29,16 @@ GenFit2 is open source and can be integrated into larger frameworks or used as a
    Make sure to set up your environment variables so that GenFit2 headers and libraries are discoverable.
 
 3. **Build the Examples**  
-   Follow the instructions in each example's README.
+   Either build everything from the top level and run the test suite:
+   ```bash
+   mkdir build && cd build
+   cmake ..
+   cmake --build .
+   ctest
+   ```
+   or follow the instructions in each example's README to build it standalone.
+   The shared conventions (units, RNG policy, GenFit usage, statistics) are
+   documented in `CONTRIBUTING.md`.
 
 ## Usage Notes
 
