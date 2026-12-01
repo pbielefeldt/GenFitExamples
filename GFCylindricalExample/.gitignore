@@ -1,0 +1,13 @@
+# Build directory and generated visualization output
+build/
+tracks_cylinder*.png
+tracks_cylinder*.pdf
+residuals.png
+residuals.pdf
+pulls.png
+pulls.pdf
+vertex_pulls.png
+vertex_pulls.pdf
+run_*.log
+pvalues.png
+pvalues.pdf

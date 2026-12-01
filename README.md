@@ -12,7 +12,8 @@ GenFit2 is open source and can be integrated into larger frameworks or used as a
 ## Repository Structure
 
 - `GFResidualExample/`: Contains an example demonstrating how to calculate and analyze fit residuals using GenFit2.
-- `GFDetPlaneExample/`: Contains a test/verification program for extracting lab X/Y/Z coordinates from the U/V/W coordinate system of `genfit::DetPlane` (virtual detector planes of a plane-less TPC; reaction-point extraction as in `CBTTpcTracking`).
+- `GFDetPlaneExample/`: Demonstrates the lab X/Y/Z ↔ U/V/W conventions of `genfit::DetPlane` (virtual detector planes of a plane-less TPC) and compares fixed vs per-track POCA read-out planes with a real GenFit fit; pure `DetPlane` algebra round-trips are kept separately as candidate GenFit unit tests.
+- `GFCylindricalExample/`: Defines a cylindrical geometry (aligned with the Z axis) from which tracks emerge; a starting point for cylinder-based track fitting examples.
 - Additional folders may provide further examples for other GenFit2 features as the repository evolves.
 
 ## Getting Started
@@ -28,7 +29,16 @@ GenFit2 is open source and can be integrated into larger frameworks or used as a
    Make sure to set up your environment variables so that GenFit2 headers and libraries are discoverable.
 
 3. **Build the Examples**  
-   Follow the instructions in each example's README.
+   Either build everything from the top level and run the test suite:
+   ```bash
+   mkdir build && cd build
+   cmake ..
+   cmake --build .
+   ctest
+   ```
+   or follow the instructions in each example's README to build it standalone.
+   The shared conventions (units, RNG policy, GenFit usage, statistics) are
+   documented in `CONTRIBUTING.md`.
 
 ## Usage Notes
 

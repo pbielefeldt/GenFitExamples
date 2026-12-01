@@ -1,127 +1,78 @@
 # Documentation: Residuals, Pulls, and Error Analysis in GenFit
 
 The goal of this code is to provide a simulation-based study of track fitting performance using GenFit, focusing on residual and pull distributions.
-The implementation mimics realistic detector scenarios in which spacepoint measurements are obtained along a particle trajectory, but deliberately omits specific detector geometry, magnetic field, and material effects for clarity and pedagogical value.
-This kind of setup matches the simulation studies presented in the [original GenFit paper][hoeppner:2010], which are designed to validate the mathematical and statistical correctness of Kalman filter-based fitting.
+The implementation mimics a simplified detector scenario in which spacepoint measurements are obtained along a particle trajectory, deliberately omitting detector geometry, magnetic field, and material effects for clarity.
+Units are GenFit2 defaults: lengths in cm, momenta in GeV/c.
 
 ## **Overview**
 
-- **Measurement Generation:**  
-  The code generates a set of randomly spaced reference points along a random straight-line trajectory.
-  Measurements are then smeared around these points with isotropic Gaussian noise.
-  This mimics the process of measurement in a TPC or similar detector, though in a simplified way (for instance, the $x$ and $y$ resolutions are not better than $z$, as would be in a TPC).
+- **Measurement Generation:**
+  The code generates randomly spaced reference points along a random straight-line trajectory (direction drawn from a narrow cone around (1,1,1)).
+  Measurements are smeared around these points with isotropic Gaussian noise of width `SMEAR`.
 
-- **Track Fitting:**  
-  The initial track seed is set to the true starting point and direction.
-  The Kalman filter then fits the track to the smeared measurements.
+- **Track Fitting:**
+  The track seed is set to the true starting point and direction; the Kalman filter then fits the track to the smeared measurements.
 
-- **Residuals and Pulls:**  
-  After fitting, the residuals and pulls are calculated at the virtual detector plane.
-  The code iterates this process many times, filling histograms for statistical analysis.
+- **Residuals and Pulls:**
+  After fitting, one residual and one pull per track are calculated at the virtual read-out plane (two 1D values, U and V), filling histograms over many runs.
 
-- **Statistical Interpretation:**  
-  If the fit is able to correctly determine the track parameters and their errors, the pull distributions will be Gaussians of width $\sigma=1$ and of mean value 0.
+- **Statistical Interpretation:**
+  If the fit determines the track parameters and their errors correctly, the pull distributions are Gaussians of width σ = 1 and mean 0.
 
 ---
 
 ## **Track Representation and State Vector**
 
-### **Track Representation**
+The example uses GenFit's `RKTrackRep` (Runge-Kutta track representation).
 
-The example uses GenFit’s `RKTrackRep` (Runge-Kutta Track Representation) for the track model, adopted from the COMPASS experiment.
-
-The state vector for a straight-line track (as in this example, since no magnetic field is present) is:
+The plane state vector of `RKTrackRep` is 5-dimensional:
 ```
-x_k = (u, v, du/dw, dv/dw)^T
+x_k = (q/p, u', v', u, v)^T
 ```
-where:
-- `u` and `v` span the chosen detector plane,
-- `w = u × v` is the plane normal.
+where `u` and `v` are the coordinates in the chosen detector plane and `w = u × v` is the plane normal.
+The plane coordinates are entries 3 and 4, with variances `cov(3,3)` and `cov(4,4)`.
 
-Although in this example the propagation is trivial (straight lines), using `RKTrackRep` ensures that the code can be generalized to more realistic scenarios with magnetic fields.
-It also ensures that the covariance propagation and extrapolation machinery are fully exercised.
+Although the propagation is trivial here (straight lines, B = 0), using `RKTrackRep` keeps the covariance propagation and extrapolation machinery fully exercised, and generalizes directly to magnetic fields.
 
+## **Read-Out Plane**
 
-## **Detector Plane**
+Each measurement is a spacepoint (no intrinsic plane), but residuals must be evaluated in a well-defined coordinate system.
+Thus one virtual read-out plane is defined per **track**:
 
-GenFit’s design supports both physical detector planes (such as silicon trackers) and continuous readout geometries (e.g. for TPCs).
-In the latter, measurements do not naturally lie in a fixed plane.
-To provide a consistent framework for fitting and residual calculation, **virtual detector planes** are introduced.
-
-In this simulation, each measurement is a spacepoint (with no intrinsic plane), but residuals must be evaluated in a well-defined coordinate system.
-Thus, a virtual plane is defined at the first reference point of the track, with its normal along the track direction.
-Since there is no defined beamline or target in this example, the first point is a natural choice for the readout plane.
-For the direction, the unit vector pointing from the first to the last point (i.e. roughly parallel to the track) is a reasonable approximation.
-
-- **Origin:** The first point along the MC truth track (`track.getPoint(0)`).
-- **Normal (`n`):** The unit vector from the first to last point, i.e., the track direction.
-- **Axes (`U`, `V`):** Chosen orthogonal vectors spanning the plane, constructed from the normal as in GenFit conventions.
-
----
+- **Origin:** the first *smeared measurement* (`track.getPoint(0)`'s raw measurement), not the first MC truth point.
+- **Normal:** the unit vector from the first to the last smeared point.
+- **Axes (U, V):** an explicit right-handed frame built with the three-argument constructor `DetPlane(o, u, v)`, with **U = n × ẑ** and **V = n × U**. Choosing U/V independently of the hits matters: the two-argument `DetPlane(o, n)` constructor orients U/V via `n.Orthogonal()`, which switches on the smallest component of the *smeared* normal, so the first hit's noise picks the V direction while also pulling the fit — that produced a small residual-V bias (≈ −0.007 cm, −6σ at 50 000 tracks) which disappears with the explicit frame (verified at 50 000 tracks).
 
 ## **Residual Calculation**
 
-The **residual** is the difference between the fitted and true positions, projected onto the axes of the virtual detector plane:
+The **residual** is the difference between the fitted and true positions at the read-out plane, in plane coordinates:
 ```
-Residual_U = (P_fit - P_truth) ⋅ U
-Residual_V = (P_fit - P_truth) ⋅ V
+Residual_U = (fitted u) - (truth u)     [state entry 3 vs DetPlane::straightLineToPlane]
+Residual_V = (fitted v) - (truth v)     [state entry 4]
 ```
-- `P_fit`: The position of the fitted track, extrapolated to the virtual plane.
-- `P_truth`: The true (unsmeared) position at the plane.
-- `U`, `V`: The orthogonal axes of the plane.
-
-The dot product projects the residual onto the chosen axis, so that it is expressed in the local coordinate system of the plane.
-This is necessary because any residual/pull can only be meaningfully calculated on a reference plane ("readout plane").
+It is **fitted minus truth** (not fitted minus measured), computed **once per track** at the read-out plane (not once per measurement).
+The truth intersection in plane coordinates comes from `DetPlane::straightLineToPlane(refStart, refDir)`.
 
 ## **Pull Calculation**
 
-The **pull** is defined as:
 ```
-Pull_{U/V} = Residual_{U/V} / σ_{U/V}
+Pull_{U/V} = Residual_{U/V} / sqrt(cov(3,3) / cov(4,4))
 ```
-where `σ_{U/V}` is the uncertainty of the fitted position projected onto the U or V axis.
-The projections of the covariance matrices, and thus, σ, onto the (virtual) detector planes have to be calculated.
+The variances are the diagonal entries of the 5D fitted covariance in plane coordinates — identical to projecting the 6D position covariance onto the U/V axes (`u^T C u`), but the GenFit-native form.
 
-**Measurement Error Estimation**  
-- The full 6x6 covariance matrix of the fitted state is obtained (`get6DCov`). The first 3x3 block represents position uncertainties.
-- The variance along the direction of a unit vector (U or V) is:
-  ```
-  σ^2 = U^T ⋅ Cov_3x3 ⋅ U
-  ```
-  This is the standard method for projecting a covariance matrix onto a direction. The square root gives σ.
+**Expectations:** residuals centered at 0; their width is the *track error at the plane*, not `SMEAR` itself. The read-out plane sits at the first hit — the edge of the measured track, where the lever arm is largest — so the error there is ≈ **2·`SMEAR`/sqrt(N)`** (measured σ ≈ 0.245 for `SMEAR = 0.5`, N = 15; near the track center ≈ `SMEAR`/sqrt(N)). Pulls centered at 0 with width 1 — independent of `SMEAR`, because the fitted covariance scales with the smearing.
 
-Projecting the full covariance ensures that all correlations are properly accounted for, which is critical for the statistical interpretation of the pull distribution.
-
----
-
-## **Parameter Studies**
-
-- **Changing the Number of Points:**  
-  More measurement points lead to better constraint of the track and smaller uncertainties; fewer points increase the uncertainty and can degrade the fit.
-
-- **Changing the Smearing Parameter:**  
-  Larger smearing increases the measurement noise and widens the residual and pull distributions; smaller smearing tightens them.
-
+**p-value caveat at B = 0:** GenFit reports NDF = 2N − 5, but without a field q/p is unconstrained, so χ² really has 2N − 4 degrees of freedom; the p-value distribution is therefore not flat and its mean sits below 0.5 (expected, measured ≈ 0.46 at N = 15).
 
 ## **Technical Caveats and Physical Limitations**
 
-- **No Detector Geometry:**  
-  No actual detector geometry or material effects are present, so there is no multiple scattering or energy loss.
-- **No Magnetic Field:**  
-  The field is set to zero, making the track linear.
-- **No Physical Units:**  
-  The example is unitless; it serves as a demonstration rather than a model of a real experiment.
-- **No Outlier or Failure Analysis:**  
-  Fit failures are counted but not analyzed further. In a more realistic study, their causes and impact should be investigated.
-
----
+- No detector geometry or material effects (vacuum world, `setNoEffects`): no multiple scattering or energy loss.
+- No magnetic field: tracks are straight lines.
+- Directions confined to a narrow cone around (1,1,1). U and V are statistically identical because the smearing is isotropic, not because of the cone.
+- Fit failures are counted, not analyzed further.
 
 ## **References**
 
-1. [GenFit: A Generic Track-Fitting Toolkit, Höppner et.al., NIM A (620), August 2010, Pages 518-525][hoeppner:2010]
-2. [Everything you always wanted to know about pulls: CDF Technical Report 5776, August 2002][demortier:2002]
-3. [GenFit Source Code](https://github.com/GenFit/GenFit)
-4. [Geant4 Physics Processes](https://geant4-userdoc.web.cern.ch/UsersGuides/ForApplicationDeveloper/html/TrackingAndPhysics/physicsProcess.html#g4vprocess)
-
-[hoeppner:2010]: https://doi.org/10.1016/j.nima.2010.03.136 "A novel generic framework for track fitting in complex detector systems"
-[demortier:2002]: https://hep-physics.rockefeller.edu/luc/technical_reports/cdf5776_pulls.pdf "Everything you always wanted to know about pulls"
+1. [GenFit: A Generic Track-Fitting Toolkit, Höppner et al., NIM A 620 (2010) 518–525](https://doi.org/10.1016/j.nima.2010.03.136)
+2. [Everything you always wanted to know about pulls: CDF Technical Report 5776](https://hep-physics.rockefeller.edu/luc/technical_reports/cdf5776_pulls.pdf)
+3. [GenFit source code](https://github.com/GenFit/GenFit)

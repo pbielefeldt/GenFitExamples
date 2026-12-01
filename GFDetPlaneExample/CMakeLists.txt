@@ -1,39 +1,36 @@
-cmake_minimum_required(VERSION 2.8)
+cmake_minimum_required(VERSION 3.10)
 project(GFDetPlaneExample LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Find ROOT
-find_package(ROOT REQUIRED COMPONENTS Core Hist Matrix MathCore)
-include(${ROOT_USE_FILE})
+# Find ROOT (Core/Hist for histograms, Geom for the vacuum TGeo world used by
+# GenFit's material interface)
+find_package(ROOT REQUIRED COMPONENTS Core RIO Hist Graf Gpad Graf3d Geom MathCore Physics)
 
-# Use environment variables for GenFit2
-# It is expected you have something like
-#   export GENFIT=...$USER/genfit/lib/
-#   export GENFIT_INCDIR=${GENFIT}/../include/
-#   export LD_LIBRARY_PATH=${GENFIT}:${LD_LIBRARY_PATH}
-# in your ~/.bashrc (or source the genfit env.sh)
-find_path(GENFIT2_INCLUDE_DIR
-    NAMES AbsTrackRep.h
-    PATHS $ENV{GENFIT_INCDIR}
-    DOC "GenFit2 include directory"
+# GenFit2 via the shared module (GENFIT / GENFIT_INCDIR env vars; already set
+# inside the docker.io/pbielefeldt/genfit:* container images).
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../cmake)
+find_package(GenFit REQUIRED)
+
+set(GF_LIBS
+    genfit::genfit2
+    ROOT::Core ROOT::RIO ROOT::Hist ROOT::Graf ROOT::Gpad ROOT::Graf3d
+    ROOT::Geom ROOT::MathCore ROOT::Physics
 )
 
-find_library(GENFIT2_LIBRARY
-    NAMES genfit2
-    PATHS $ENV{GENFIT}
-    DOC "GenFit2 library"
-)
-if(NOT GENFIT2_INCLUDE_DIR OR NOT GENFIT2_LIBRARY)
-    message(FATAL_ERROR "Could not find GenFit2. Please ensure GENFIT and GENFIT_INCDIR are set in your environment.")
-endif()
-
-message(STATUS "ROOT include dirs: ${ROOT_INCLUDE_DIRS}")
-message(STATUS "GenFit include dir: ${GENFIT2_INCLUDE_DIR}")
-message(STATUS "GenFit library: ${GENFIT2_LIBRARY}")
-
-
-include_directories(${GENFIT2_INCLUDE_DIR})
-include_directories(${ROOT_INCLUDE_DIRS})
-
+# The example: DetPlane lab/plane semantics + end-to-end fit with the two
+# read-out plane modes.
 add_executable(GFDetPlaneExample detplane_uvw_xyz_test.cpp)
-target_link_libraries(GFDetPlaneExample ${GENFIT2_LIBRARY} ${ROOT_LIBRARIES})
+target_compile_options(GFDetPlaneExample PRIVATE -Wall -Wextra)
+target_link_libraries(GFDetPlaneExample PRIVATE ${GF_LIBS})
+
+# Candidate GenFit unit tests (pure DetPlane algebra round-trips) — built so
+# they stay compilable, but not registered as a ctest: they test GenFit, not
+# this example.
+add_executable(GFDetPlaneUnitTests detplane_unit_tests.cpp)
+target_compile_options(GFDetPlaneUnitTests PRIVATE -Wall -Wextra)
+target_link_libraries(GFDetPlaneUnitTests PRIVATE ${GF_LIBS})
+
+add_test(NAME GFDetPlaneExample COMMAND GFDetPlaneExample)
+set_tests_properties(GFDetPlaneExample PROPERTIES TIMEOUT 300)

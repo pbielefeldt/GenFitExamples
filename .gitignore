@@ -33,3 +33,14 @@
 
 # Build directories
 build/
+
+# Example build dirs and generated output
+*/build/
+GFResidualExample/residuals.png
+GFResidualExample/residuals.pdf
+GFResidualExample/pulls.png
+GFResidualExample/pulls.pdf
+GFResidualExample/fit_results.root
+GFDetPlaneExample/*.png
+GFDetPlaneExample/*.pdf
+GFDetPlaneExample/*.root
