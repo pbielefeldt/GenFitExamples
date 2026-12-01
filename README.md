@@ -13,6 +13,7 @@ GenFit2 is open source and can be integrated into larger frameworks or used as a
 
 - `GFResidualExample/`: Contains an example demonstrating how to calculate and analyze fit residuals using GenFit2.
 - `GFDetPlaneExample/`: Contains a test/verification program for extracting lab X/Y/Z coordinates from the U/V/W coordinate system of `genfit::DetPlane` (virtual detector planes of a plane-less TPC; reaction-point extraction as in `CBTTpcTracking`).
+- `GFCylindricalExample/`: Defines a cylindrical geometry (aligned with the Z axis) from which tracks emerge; a starting point for cylinder-based track fitting examples.
 - Additional folders may provide further examples for other GenFit2 features as the repository evolves.
 
 ## Getting Started

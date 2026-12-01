@@ -1,0 +1,106 @@
+# GFCylindricalExample
+
+## Overview
+
+**GFCylindricalExample** will demonstrate track fitting with [GenFit2](https://github.com/GenFit/GenFit) on tracks that emerge from a simple **cylindrical geometry**.
+
+The first step (implemented here) defines that geometry: a cylinder aligned with the **Z axis**, centered at the origin, with a fixed radius and half-length. All lengths are in **centimeters**.
+
+## The Cylindrical Geometry
+
+The geometry is defined in `cylindrical_geometry.h` by two `constexpr` values:
+
+| Constant               | Value | Meaning                                   |
+|------------------------|-------|-------------------------------------------|
+| `kCylinderRadius`     | 4 cm  | Radius of the cylinder                    |
+| `kCylinderHalfLength` | 8 cm  | Half-length along Z (full length = 16 cm) |
+
+The cylinder is aligned with the Z axis and centered at the origin:
+
+```
+x^2 + y^2 <= kCylinderRadius^2
+-kCylinderHalfLength <= z <= +kCylinderHalfLength
+```
+
+Because both values are `constexpr`, they are compile-time constants: changing the geometry means changing exactly two lines, and the compiler can optimize everything that depends on them.
+
+The header also provides two small helper functions that draw random emergence points (where tracks start), using a caller-provided `std::mt19937` random engine:
+
+- `randomPointOnCylinderSurface(rng)` — uniform point on the curved surface (fixed radius, random angle `phi` and random `z`).
+- `randomPointInCylinderVolume(rng)` — uniform point inside the volume (radius sampled as `R * sqrt(u)` so the density is uniform over the cross section).
+
+## Track Generation
+
+The geometry is used to generate straight-line tracks in `tracks.h`:
+
+- **Origin (emergence point):** uniform inside the cylinder volume via `randomPointInCylinderVolume(rng)`.
+- **Direction:** uniform in 4π (isotropic) via `randomDirection4Pi(rng)`, implemented by sampling `cos(θ)` uniformly in `[-1, 1]` and `φ` uniformly in `[0, 2π)`.
+- `randomTrackInCylinder(rng)` combines both into a `Track` (origin + unit direction).
+
+**Accepted simplifications** (documented in `tracks.h`, deliberately ignored for this simplified test):
+
+- The target is thought of as illuminated by a beam, but the **beam profile is ignored** — every point in the target volume is equally likely to be an emergence point.
+- **No weakening/attenuation of the beam** while passing through the target.
+- **No material effects of the target** — tracks are ideal straight lines (no scattering or energy loss).
+
+## Using GenFit2
+
+Each generated track is converted into a GenFit2 track in `genfit_tracks.h`:
+
+- `makeGenFitTrack(t)` builds a `genfit::Track` with a `genfit::RKTrackRep` (charged-pion hypothesis, 1 GeV/c — without field and material this choice has no effect on the propagation) from the origin and direction of our `McTrack`, plus a rough diagonal covariance seed (`setCovSeed`) that the fitter will need later.
+- The forward exit point from the **finite** cylinder is computed analytically in `exitFromCylinder` (tracks.h): the smallest positive path length among the crossing with the lateral surface and the crossings with the two flat ends. This is necessary because GenFit's `extrapolateToCylinder` only sees an *infinite* cylinder and returns the nearest crossing, which can lie behind the track.
+- The analytic exit point is cross-checked with GenFit: the state is seeded with `setPosMom` (which creates a `DetPlane` at the origin with the momentum as normal), then extrapolated with `extrapolateToPlane` to a reference `DetPlane` at the exit point, inside a `try/catch (genfit::Exception&)` so a failed extrapolation skips the track instead of terminating the program. The program verifies that GenFit lands on the analytic exit point, and that the exit lies on the lateral surface (r = R, |z| ≤ L) or on an end cap (|z| = L, r ≤ R).
+- A zero `genfit::ConstField` keeps tracks straight. GenFit's material interface is initialised with a trivial vacuum `TGeoManager` world and `MaterialEffects::setNoEffects(true)` is set, matching the ignored material effects of the target.
+- Our own truth-level classes are named `McTrack` / `McPoint3D` to distinguish them from `genfit::Track` / `TVector3`.
+
+## Hits Along the Tracks
+
+`hits.h` places hits along each track: starting at the emergence point, the spacing to the next hit is drawn uniformly from `[kHitSpacingMin, kHitSpacingMax] = [0.5, 1.5]` cm, until `kTrackLength` (100 cm) is reached. For this simple example there is no detector geometry — the hits are just spaced points on the straight track (a realistic setup would take hit positions from track crossings with detector layers). Each `McHit` stores the position and the path length from the origin.
+
+## Visualization
+
+`plot_tracks.h` draws the 25 tracks with ROOT and writes `tracks_cylinder.png` / `tracks_cylinder.pdf`, plus a zoomed view `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf` (axis range ±12 cm) of the target region:
+
+- Every track is a straight segment from its emergence point, cut off after `kTrackLength = 100 cm`, with its hits drawn as small dots in the track's color.
+- The cylinder is drawn as a gray wireframe (two rims + longitudinal lines).
+- ROOT's native 3D rendering is unreliable in batch mode (e.g. inside a container), so a simple orthographic 3D → 2D projection (`projectTo2D`, view angles `kViewTheta`/`kViewPhi`) is done manually and everything is drawn as 2D `TGraph` lines in a `TMultiGraph`.
+
+## Building
+
+### Prerequisites
+
+- **CMake** (version 3.10+)
+- **C++17 compiler** (GCC or Clang)
+- **ROOT 6** and **GenFit2**
+
+The easiest way to get a matching ROOT + GenFit2 environment is the container image:
+
+```sh
+podman run --rm -v "$(pwd):/work" -w /work/GFCylindricalExample \
+    localhost/pbielefeldt/genfit:02-03-00 bash
+```
+
+Inside the image, `GENFIT` and `GENFIT_INCDIR` are already set (to `/opt/genfit/lib` and `/opt/genfit/include`). On a manual installation, export them yourself, e.g.:
+
+```sh
+export GENFIT=/path/to/genfit/lib/
+export GENFIT_INCDIR=${GENFIT}/../include/
+export LD_LIBRARY_PATH=${GENFIT}:${LD_LIBRARY_PATH}
+```
+
+### Build steps
+
+```sh
+cd GFCylindricalExample
+mkdir build && cd build
+cmake ..
+cmake --build .
+```
+
+## Running the Example
+
+```sh
+LD_LIBRARY_PATH=$GENFIT:$LD_LIBRARY_PATH ./GFCylindricalExample
+```
+
+The program prints the geometry constants and, for each of the 25 random tracks, the origin, direction, the number of hits, and the forward exit point from the cylinder (lateral surface or end cap) with its path length in cm. It verifies that every origin lies inside the cylinder, every direction is a unit vector, every hit lies on its track, every exit point lies on the cylinder surface, and that GenFit's extrapolation agrees with the analytic exit point. Finally it writes the visualization `tracks_cylinder.png` / `tracks_cylinder.pdf` (both gitignored).
