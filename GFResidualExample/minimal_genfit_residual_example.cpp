@@ -16,12 +16,15 @@
 #include <TFile.h>
 #include <TF1.h>
 #include <TRandom3.h>
-#include <TLorentzVector.h>
 #include <TVector3.h>
 #include <TMatrixDSym.h>
-#include <TLatex.h>
 #include <TStyle.h>
+#include <TGeoManager.h>
+#include <TGeoMaterial.h>
+#include <TGeoMedium.h>
+#include <TGeoVolume.h>
 
+#include <cmath>
 #include <iostream>
 #include <vector>
 #include <memory>
@@ -49,16 +52,12 @@ void run_one_fit(
     int& n_failed
 ) {
     //--- Generate reference track ---//
-    // Create random reference direction and points
-    TLorentzVector refVec;
-    refVec.SetXYZT(
-        rnd.Uniform(5, 10),
-        rnd.Uniform(5, 10),
-        rnd.Uniform(5, 10),
-        rnd.Uniform(0.01, 0.2)
-    );
-
-    const TVector3 refDir = refVec.Vect().Unit();
+    // Random reference direction and start point. NOTE: each component of
+    // the direction is drawn from Uniform(5, 10), so directions are confined
+    // to a narrow cone around (1,1,1) — and U and V are statistically
+    // identical by construction.
+    const TVector3 refDir(
+        TVector3(rnd.Uniform(5, 10), rnd.Uniform(5, 10), rnd.Uniform(5, 10)).Unit());
     const TVector3 refStart(0, 0, 5);
 
     // Generate noisy measurements along the track
@@ -120,16 +119,12 @@ void run_one_fit(
             n_failed++;
             return;
         }
-        // Store GenFit fit quality parameters in histograms
-        hChi2->Fill(fitStatus->getChi2());
-        hNDF->Fill(fitStatus->getNdf());
-        if (fitStatus->getNdf() > 0) {
-            hChi2NDF->Fill(fitStatus->getChi2() / fitStatus->getNdf());
-        }
     } catch (const genfit::Exception& e) {
         n_failed++;
         return;
     }
+    // (chi2/ndf histograms are filled below, only for tracks that also pass
+    // the extrapolation — a track dropped here is counted in n_failed.)
 
     //--- Readout on Reference Plane ---//
     // Get first and last measured points from the track
@@ -143,80 +138,56 @@ void run_one_fit(
     TVector3 firstPoint(coordsFirst[0], coordsFirst[1], coordsFirst[2]);
     TVector3 lastPoint(coordsLast[0], coordsLast[1], coordsLast[2]);
 
-    // Plane origin: firstPoint (measured), normal: (lastPoint - firstPoint)
+    // Read-out plane: origin at the FIRST SMEARED MEASUREMENT (not at the
+    // first MC truth point), normal along first->last smeared point.
     TVector3 planeOrigin = firstPoint;
     TVector3 planeNormal = (lastPoint - firstPoint).Unit();
     auto plane = std::make_shared<genfit::DetPlane>(planeOrigin, planeNormal);
 
-    // Extrapolate fitted state to this plane
+    // Extrapolate fitted state to this plane (stopAtBoundary=false, the
+    // default — there is no material here). A failed extrapolation is
+    // counted, not silently dropped.
     auto* fittedRep = track.getCardinalRep();
-    auto state = track.getFittedState(0);
+    auto state = track.getFittedState(0); // MeasuredStateOnPlane, keeps the covariance
     try {
-        fittedRep->extrapolateToPlane(state, plane, true, false);
+        fittedRep->extrapolateToPlane(state, plane);
     } catch (const genfit::Exception& e) {
+        n_failed++;
         return;
     }
-    const double pValue = track.getFitStatus(fittedRep)->getPVal();
+    auto* fitStatus = track.getFitStatus(fittedRep);
+    const double pValue = fitStatus->getPVal();
 
-    const TVector3 fitPos = state.getPos();
-    const TMatrixDSym cov6D = fittedRep->get6DCov(state);
+    // Store GenFit fit quality parameters in histograms (only now that the
+    // track passed the extrapolation).
+    hChi2->Fill(fitStatus->getChi2());
+    hNDF->Fill(fitStatus->getNdf());
+    if (fitStatus->getNdf() > 0) {
+        hChi2NDF->Fill(fitStatus->getChi2() / fitStatus->getNdf());
+    }
 
     //--- Calculation of Residuals and Pulls ---//
-    // Calculate the intersection point of the reference (simulated) track with the detector plane.
-    // The reference track is defined as: r(t) = refStart + t * refDir
-    // The plane is defined by a point (planeOrigin) and a normal vector (planeNormal).
-    // The intersection occurs at the value of t where (r(t) - planeOrigin) . planeNormal == 0
-    // Solve for t:
-    //   (refStart + t * refDir - planeOrigin) . planeNormal = 0
-    //   (refStart - planeOrigin) . planeNormal + t * (refDir . planeNormal) = 0
-    //   t = (planeOrigin - refStart) . planeNormal / (refDir . planeNormal)
-    const double refDir_dot_planeNormal = refDir.Dot(planeNormal);
-    if (std::abs(refDir_dot_planeNormal) < 1e-10) {
-        // Track is parallel to plane; skip this event
-        return;
-    }
-    const double intersectionParam = (planeOrigin - refStart).Dot(planeNormal) / refDir_dot_planeNormal;
-    const TVector3 truePosInPlane = refStart + intersectionParam * refDir; // Intersection point
+    // In GenFit's 5D plane state (q/p, u', v', u, v) the plane coordinates
+    // are entries 3 (u) and 4 (v). The truth line's intersection with the
+    // plane in plane coordinates comes from DetPlane::straightLineToPlane.
+    // residual = fitted - truth (NOT fitted - measured).
+    const TVectorD& fstate = state.getState();
+    const TVector2 truthUV = plane->straightLineToPlane(refStart, refDir);
+    const double resU = fstate[3] - truthUV.X();
+    const double resV = fstate[4] - truthUV.Y();
 
-    // Extract the 3x3 position block from the 6x6 covariance
-    TMatrixDSym posCov(3);
-    for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) {
-            posCov(i, j) = cov6D(i, j);
-        }
-    }
+    // Fitted uncertainties in the plane coordinates: cov(3,3) and cov(4,4)
+    // of the 5D covariance (identical to projecting the 6D position block
+    // onto the plane's U/V axes, but the GenFit-native form).
+    const double sigmaU = std::sqrt(state.getCov()(3, 3));
+    const double sigmaV = std::sqrt(state.getCov()(4, 4));
 
-    // Get the U and V unit vectors from your DetPlane
-    const TVector3 planeU = plane->getU().Unit(); // U direction of the plane
-    const TVector3 planeV = plane->getV().Unit(); // V direction of the plane
-
-    // Convert to TVectorD for ROOT math
-    TVectorD uvec(3); uvec[0] = planeU.X(); uvec[1] = planeU.Y(); uvec[2] = planeU.Z();
-    TVectorD vvec(3); vvec[0] = planeV.X(); vvec[1] = planeV.Y(); vvec[2] = planeV.Z();
-
-    // Project residual and uncertainty into plane U/V axes
-    // residual: position on readout plane (distance to origin of plane), which
-    // will be projected to U/V; histogramming the absolute value pos-O would be
-    // a Raleight distribution (no negative values possible)
-    TVector3 resVec = fitPos - truePosInPlane;
-    const double resU = resVec.Dot(planeU);
-    const double resV = resVec.Dot(planeV);
-
-    // Calculate the reconstructed track error of the track
-    // Project the 3D position covariance onto the U and V axes of the plane:
-    // varU = u^T * posCov * u, where u is the U unit vector of the plane.
-    const double varU = uvec * (posCov * uvec); // u^T * Cov * u
-    const double varV = vvec * (posCov * vvec); // v^T * Cov * v
-
-    // Standard deviations (error along U/V)
-    const double sigmaU = std::sqrt(varU);
-    const double sigmaV = std::sqrt(varV);
-
-    // pull: used to assess the consistency of a fitted parameter with its
-    // expected value; the difference between the fitted value and the "true"
-    // value, divided by the uncertainty of the fitted value
-    const double pullU = resU/sigmaU;
-    const double pullV = resV/sigmaV;
+    // pull = residual / sigma_fit: how consistent the fitted position is
+    // with the truth, in units of the fitted uncertainty. Expect mean 0,
+    // width 1 — and the width does NOT change with SMEAR, because the
+    // covariance scales with the smearing too.
+    const double pullU = resU / sigmaU;
+    const double pullV = resV / sigmaV;
 
     hPValue->Fill(pValue);
     hResU->Fill(resU);
@@ -228,12 +199,25 @@ void run_one_fit(
 }
 
 int main() {
-    // Initialize GenFit global services only once
+    // Initialize GenFit global services only once. B = 0: tracks are straight
+    // lines and q/p is unconstrained by the hits — GenFit still reports
+    // NDF = 2*N - 5, but chi2 really has 2*N - 4 degrees of freedom, so the
+    // p-value distribution is NOT flat (mean < 0.5). Expected effect, see
+    // CONTRIBUTING.md.
     genfit::FieldManager::getInstance()->init(new genfit::ConstField(0., 0., 0.));
+    // Vacuum world for the material interface (we ignore material effects
+    // via setNoEffects, but the interface must be initialised with a
+    // geometry — a trivial vacuum TGeoManager, closed before use).
+    TGeoManager* geom = new TGeoManager("geom", "vacuum world");
+    TGeoMedium* vacuum =
+        new TGeoMedium("vacuum", 1, new TGeoMaterial("vacuum", 0.0, 0.0, 0.0));
+    TGeoVolume* top = geom->MakeBox("top", vacuum, 1000.0, 1000.0, 1000.0);
+    geom->SetTopVolume(top);
+    geom->CloseGeometry();
     genfit::MaterialEffects::getInstance()->init(new genfit::TGeoMaterialInterface());
     genfit::MaterialEffects::getInstance()->setNoEffects();
 
-    TRandom3 rnd(0); // single RNG instance
+    TRandom3 rnd(42); // fixed seed: reproducible runs (TRandom3(0) would seed randomly)
 
     // Histograms for GenFit fit quality and output distributions
     TH1D* hResU    = new TH1D("hResU",    "Residuals U", 100, -3*SMEAR, 3*SMEAR);
@@ -265,11 +249,23 @@ int main() {
         h->SetLineWidth(2);
     };
 
+    // Canvases first, so the Gaussian fits are drawn on explicit canvases
+    // ("QL0": quiet, no drawing on an implicit canvas, L0 = no log-likelihood
+    // refinement issues on sparse bins).
+    TCanvas* c1 = new TCanvas("c1", "Residuals", 1200, 600);
+    TCanvas* c2 = new TCanvas("c2", "Pulls", 1200, 600);
+    c1->Divide(2, 1);
+    c2->Divide(2, 1);
+
     // Fit the residual and pull histograms with a Gaussian
-    hResU->Fit("gaus", "Q");
-    hResV->Fit("gaus", "Q");
-    hPullU->Fit("gaus", "Q");
-    hPullV->Fit("gaus", "Q");
+    c1->cd(1);
+    hResU->Fit("gaus", "QL0");
+    c1->cd(2);
+    hResV->Fit("gaus", "QL0");
+    c2->cd(1);
+    hPullU->Fit("gaus", "QL0");
+    c2->cd(2);
+    hPullV->Fit("gaus", "QL0");
     TF1* fitResU = hResU->GetFunction("gaus");
     TF1* fitResV = hResV->GetFunction("gaus");
     TF1* fitPullU = hPullU->GetFunction("gaus");
@@ -285,6 +281,14 @@ int main() {
                   << ", sigma = " << fitPullV->GetParameter(2) << std::endl;
     }
     std::cout << "Number of failed fits: " << n_failed << " out of " << N_RUNS << std::endl;
+    // Under/overflow counts, so range-limited histograms cannot silently drop
+    // tails (GetRMS/GetMean ignore out-of-range entries).
+    const auto underOverflow = [](const TH1D* h) {
+      return h->GetBinContent(0) + h->GetBinContent(h->GetNbinsX() + 1);
+    };
+    std::cout << "Residual U/V under+overflow: " << underOverflow(hResU) << " / "
+              << underOverflow(hResV) << ", pull U/V: " << underOverflow(hPullU)
+              << " / " << underOverflow(hPullV) << std::endl;
 
     // Beautify histograms and fit lines
     hResU->GetXaxis()->SetTitle("residual / unit lengths");
@@ -308,9 +312,7 @@ int main() {
     if (fitPullU) { fitPullU->SetLineColor(kOrange+7); fitPullU->SetLineWidth(2); }
     if (fitPullV) { fitPullV->SetLineColor(kOrange+7); fitPullV->SetLineWidth(2); }
 
-    // PNG & PDF output
-    TCanvas* c1 = new TCanvas("c1", "Residuals", 1200, 600);
-    c1->Divide(2,1);
+    // PNG & PDF output (c1/c2 were created above, before the fits)
     c1->cd(1);
     hResU->Draw("HIST");
     if (fitResU) fitResU->Draw("same");
@@ -321,8 +323,6 @@ int main() {
     c1->SaveAs("residuals.png");
     c1->SaveAs("residuals.pdf");
 
-    TCanvas* c2 = new TCanvas("c2", "Pulls", 1200, 600);
-    c2->Divide(2,1);
     c2->cd(1);
     hPullU->Draw("HIST");
     if (fitPullU) fitPullU->Draw("same");
@@ -332,6 +332,8 @@ int main() {
 
     c2->SaveAs("pulls.png");
     c2->SaveAs("pulls.pdf");
+    c1->cd(1); c1->Modified(); c1->Update();
+    c2->cd(1); c2->Modified(); c2->Update();
 
     // Store all histograms in a ROOT file
     TFile fout("fit_results.root", "RECREATE");
