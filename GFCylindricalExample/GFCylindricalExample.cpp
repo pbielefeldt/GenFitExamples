@@ -33,6 +33,7 @@
 #include <TGeoMaterialInterface.h>
 #include <TGeoMedium.h>
 #include <TGeoVolume.h>
+#include <TH1D.h>
 #include <TVector3.h>
 
 #include "cylindrical_geometry.h"
@@ -40,6 +41,7 @@
 #include "genfit_tracks.h"
 #include "hits.h"
 #include "plot_tracks.h"
+#include "residuals.h"
 #include "tracks.h"
 
 int main() {
@@ -75,6 +77,9 @@ int main() {
   std::vector<std::vector<McHit>> allHits;
   int numTracksTotal = 0;
   int numFitsConverged = 0;
+  int numNoCylinderCrossing = 0;
+  std::vector<double> residualsU; // residuals at the read-out planes, U axis
+  std::vector<double> residualsV; // residuals at the read-out planes, V axis
 
   for (int ev = 0; ev < kNumEvents; ++ev) {
     const int nTracks = randomNumTracksPerEvent(rng);
@@ -188,6 +193,56 @@ int main() {
         }
         ++numFitsConverged;
 
+        // Per-track read-out plane: perpendicular to the fitted track at its
+        // point of closest approach (POCA) to the Z (beam) axis. Only
+        // reconstructed information is used. extrapolateToLine moves the
+        // fitted state to the POCA and puts it on a plane perpendicular to
+        // the track there; state.getPlane() is the read-out plane.
+        genfit::StateOnPlane fittedAtPoca = gfTrack.getFittedState();
+        bool hasReadoutPlane = true;
+        try {
+          rep->extrapolateToLine(fittedAtPoca, TVector3(0., 0., 0.),
+                                 TVector3(0., 0., 1.)); // POCA to the Z axis
+        } catch (genfit::Exception& e) {
+          hasReadoutPlane = false;
+          std::cout << "    read-out plane: extrapolation to POCA failed ("
+                    << e.what() << ")\n";
+        }
+        if (hasReadoutPlane) {
+          const genfit::SharedPlanePtr readoutPlane = fittedAtPoca.getPlane();
+          const TVector3 poca = rep->getPos(fittedAtPoca);
+          const TVector3 pocaNormal = readoutPlane->getNormal();
+
+          // Does the fitted central line cross the finite cylinder? With the
+          // fit uncertainty it might not — that is a valid outcome, not an
+          // error. exitFromCylinder returns a negative path length then.
+          const TVector3 fdir = rep->getDir(fittedAtPoca);
+          const McTrack fittedLine{McPoint3D{poca.X(), poca.Y(), poca.Z()},
+                                   McPoint3D{fdir.X(), fdir.Y(), fdir.Z()}};
+          const CylinderExit fittedExit = exitFromCylinder(fittedLine);
+
+          std::cout << "    read-out plane at POCA (" << poca.X() << ", "
+                    << poca.Y() << ", " << poca.Z() << "), normal ("
+                    << pocaNormal.X() << ", " << pocaNormal.Y() << ", "
+                    << pocaNormal.Z() << ")";
+          if (fittedExit.pathLength < 0.0) {
+            ++numNoCylinderCrossing;
+            std::cout << "; fitted track does NOT cross the cylinder\n";
+          } else {
+            std::cout << "; fitted exit through "
+                      << (fittedExit.throughEndCap ? "end cap" : "lateral surface")
+                      << " after " << fittedExit.pathLength << " cm\n";
+          }
+
+          // Residual test: fitted position at the read-out plane vs. the
+          // truth line's intersection with the same plane, projected onto
+          // the plane's U/V axes (see residuals.h for the reasoning).
+          const PlaneResidual res =
+              residualAtPlane(fittedAtPoca, readoutPlane, t, rep);
+          residualsU.push_back(res.u);
+          residualsV.push_back(res.v);
+        }
+
         // Compare the fitted track with the Monte-Carlo truth: extrapolate the
         // fitted state back to a plane at the true origin and look at the
         // position and direction differences.
@@ -214,7 +269,37 @@ int main() {
 
   std::cout << "\nTracks total: " << numTracksTotal
             << ", fits converged: " << numFitsConverged << " / " << numTracksTotal
+            << ", fitted tracks not crossing the cylinder: " << numNoCylinderCrossing
             << "\n";
+
+  // Histogram the residuals at the read-out planes. Expectation (see
+  // residuals.h): U and V residuals centered at 0, not skewed.
+  TH1D hResU("hResU", "Residual at read-out plane (U axis);residual [cm];tracks",
+             100, -0.5, 0.5);
+  TH1D hResV("hResV", "Residual at read-out plane (V axis);residual [cm];tracks",
+             100, -0.5, 0.5);
+  for (const double u : residualsU) hResU.Fill(u);
+  for (const double v : residualsV) hResV.Fill(v);
+
+  std::cout << "Residual U: mean = " << hResU.GetMean() << " cm, RMS = "
+            << hResU.GetRMS() << " cm, entries = " << hResU.GetEntries() << "\n"
+            << "Residual V: mean = " << hResV.GetMean() << " cm, RMS = "
+            << hResV.GetRMS() << " cm, entries = " << hResV.GetEntries() << "\n";
+
+  {
+    gROOT->SetBatch(kTRUE);
+    TCanvas resCanvas("resCanvas", "Residuals at the read-out planes", 900, 450);
+    resCanvas.Divide(2, 1);
+    resCanvas.cd(1);
+    hResU.SetLineColor(kBlue);
+    hResU.Draw();
+    resCanvas.cd(2);
+    hResV.SetLineColor(kRed);
+    hResV.Draw();
+    resCanvas.SaveAs("residuals.png");
+    resCanvas.SaveAs("residuals.pdf");
+    std::cout << "Wrote residual histograms to residuals.png / residuals.pdf\n";
+  }
 
   // Visualize the tracks: straight segments cut off after kTrackLength cm,
   // hits as markers, and a wireframe of the cylindrical target. A second,

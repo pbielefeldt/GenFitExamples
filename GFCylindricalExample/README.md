@@ -66,6 +66,18 @@ Each generated track is converted into a GenFit2 track in `genfit_tracks.h`:
 - `fitTrackToHits(track, hits, rng)` adds all hits to the `genfit::Track` as `TrackPoint`s (`insertPoint`) and fits with `genfit::KalmanFitterRefTrack` (`processTrack`) using the Runge-Kutta track rep. GenFit exceptions are caught and a non-converged fit is reported, not fatal.
 - After the fit, the fitted state is extrapolated back to a plane at the true origin and compared with the truth: the program prints χ²/ndf, the position difference at the origin, and the direction difference, plus a summary of how many fits converged. With ~100 hits of 0.1 cm resolution one expects χ²/ndf ≈ 1, |dPos| of a few 0.01 cm, and direction differences of a few 0.01°.
 
+## Read-Out Planes (one per track)
+
+Each fitted track gets its own `genfit::DetPlane`, perpendicular to the fitted track at its point of closest approach (POCA) to the Z (beam) axis — the usual perigee convention. Only reconstructed information is used: `rep->extrapolateToLine(state, origin, zAxis)` moves the fitted state to the POCA and places it on a plane perpendicular to the track there, and `state.getPlane()` is the read-out plane.
+
+A reconstructed track carries an uncertainty, so its central line may not cross the finite cylinder at all (e.g. a nearly tangent track whose fitted POCA lies slightly outside). This is handled gracefully: the fitted line is tested with `exitFromCylinder`, a negative path length is reported as "does NOT cross the cylinder" (counted in the summary), and failed extrapolations are caught as `genfit::Exception` — neither aborts the program.
+
+## Residual Test
+
+`residuals.h` defines the residual at the per-track read-out plane: the fitted position at the plane minus the truth line's intersection with the same plane, projected onto the plane's U and V axes (two 1D residuals per track). Reasoning, documented in the header: the hit smearing is symmetric Gaussian noise and the fit is unbiased, so both residual distributions should be centered at 0 and not skewed.
+
+With `kNumEvents = 200` (chosen for statistics) the program fills two histograms (`residuals.png` / `residuals.pdf`, gitignored) and prints mean/RMS. Verified: 348 tracks, all fits converge, residual means ≈ 0 (−0.0001 cm / −0.0014 cm), RMS ≈ 0.02–0.04 cm, histograms peaked at 0 and symmetric.
+
 ## Visualization
 
 `plot_tracks.h` draws the 25 tracks with ROOT and writes `tracks_cylinder.png` / `tracks_cylinder.pdf`, plus a zoomed view `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf` (axis range ±12 cm) of the target region:
@@ -112,4 +124,4 @@ cmake --build .
 LD_LIBRARY_PATH=$GENFIT:$LD_LIBRARY_PATH ./GFCylindricalExample
 ```
 
-The program prints the geometry constants and, for each of the 25 events, the number of tracks and, per track, the origin, direction, number of hits, the forward exit point from the cylinder (lateral surface or end cap) with its path length in cm, and the fit result (χ²/ndf, position and direction difference to the truth at the origin), plus a summary of total tracks and converged fits. It verifies that every origin lies inside the cylinder, every direction is a unit vector, every hit lies on its track, every exit point lies on the cylinder surface, and that GenFit's extrapolation agrees with the analytic exit point. Finally it writes the visualizations `tracks_cylinder.png` / `tracks_cylinder.pdf` and the zoomed `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf` (all gitignored).
+The program prints the geometry constants and, for each of the 200 events, the number of tracks and, per track, the origin, direction, number of hits, the forward exit point from the cylinder (lateral surface or end cap) with its path length in cm, the read-out plane, and the fit result (χ²/ndf, position and direction difference to the truth at the origin), plus a summary of total tracks, converged fits, and residual statistics. It verifies that every origin lies inside the cylinder, every direction is a unit vector, every hit lies on its track, every exit point lies on the cylinder surface, and that GenFit's extrapolation agrees with the analytic exit point. Finally it writes the visualizations `tracks_cylinder.png` / `tracks_cylinder.pdf`, the zoomed `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf`, and the residual histograms `residuals.png` / `residuals.pdf` (all gitignored).

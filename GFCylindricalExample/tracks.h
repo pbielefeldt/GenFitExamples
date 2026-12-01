@@ -25,8 +25,10 @@
 // the simulated tracks (and hits), not of the plot; plot_tracks.h only uses it.
 constexpr double kTrackLength = 100.0;
 
-// Number of events to generate.
-constexpr int kNumEvents = 25;
+// Number of events to generate. 200 (rather than 25) so that the residual
+// histograms have enough statistics to check the expectation that the
+// residual is centered at 0 and not skewed.
+constexpr int kNumEvents = 200;
 
 // Random number of tracks per event: 50% 1 track, 30% 2, 15% 3, 5% 4.
 inline int randomNumTracksPerEvent(std::mt19937& rng) {
@@ -82,8 +84,10 @@ struct CylinderExit {
 // computed analytically here: the smallest positive path length among the
 // crossing with the lateral surface and the crossings with the two flat ends.
 // If no forward crossing exists (e.g. the origin is exactly on the surface
-// and the track points outward), pathLength stays negative and the caller
-// must treat that as an error.
+// and the track points outward, or a reconstructed track with some
+// uncertainty misses the cylinder completely), pathLength stays negative.
+// For Monte-Carlo tracks this is an error; for fitted tracks it simply means
+// "does not cross the cylinder" and must be handled gracefully by the caller.
 inline CylinderExit exitFromCylinder(const McTrack& t) {
   CylinderExit exit{{0.0, 0.0, 0.0}, -1.0, false};
 
