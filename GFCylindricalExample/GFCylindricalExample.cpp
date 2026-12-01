@@ -49,6 +49,7 @@
 #include "plot_tracks.h"
 #include "residuals.h"
 #include "tracks.h"
+#include "vertex.h"
 
 // Run settings.
 // Number of events to generate. 200 (rather than 25) so that the
@@ -104,12 +105,21 @@ int main() {
   std::vector<double> residualsU, residualsV; // at the read-out planes, cm
   std::vector<double> pullsU, pullsV;         // residual / sigma_fit
   std::vector<double> pValues;               // FitStatus::getPVal(), flat in [0,1]
+  std::vector<double> vtxPullsX, vtxPullsY, vtxPullsZ; // vertex pulls per axis
+  int numVertexFits = 0;
 
   for (int ev = 0; ev < kNumEvents; ++ev) {
     const int nTracks = randomNumTracksPerEvent(rngTruth);
+    // One shared vertex per event: all tracks emerge from this point.
+    const McPoint3D vertex = randomVertexInCylinder(rngTruth);
+
+    // Per-event storage of the fitted tracks' read-out plane data, for the
+    // vertex fit: POCA point, plane axes, 3x3 position covariance.
+    std::vector<TVector3> evPoints, evU, evV;
+    std::vector<TMatrixDSym> evCovs;
 
     for (int i = 0; i < nTracks; ++i) {
-      const McTrack t = randomTrackInCylinder(rngTruth);
+      const McTrack t = randomTrackFromVertex(vertex, rngTruth);
       tracks.push_back(t);
       ++numTracksTotal;
 
@@ -245,15 +255,33 @@ int main() {
           hasReadoutPlane = false;
         }
         if (hasReadoutPlane) {
-          const genfit::SharedPlanePtr readoutPlane = fittedAtPoca.getPlane();
           const TVector3 poca = rep->getPos(fittedAtPoca);
+          const TVector3 fdir0 = rep->getDir(fittedAtPoca);
+
+          // Read-out plane: through the POCA (on the Z axis' closest approach)
+          // and perpendicular to the fitted track. Note: extrapolateToLine
+          // itself puts the state on a plane containing the Z axis, so we
+          // build the perpendicular plane explicitly with the fitted
+          // direction as its normal.
+          const genfit::SharedPlanePtr readoutPlane(
+              new genfit::DetPlane(poca, fdir0));
+
+          // Store the fitted POCA data for the event's vertex fit: point,
+          // plane axes, and the 3x3 position covariance at the read-out plane.
+          const TMatrixDSym cov6 = rep->get6DCov(fittedAtPoca);
+          TMatrixDSym cov3(3);
+          for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) cov3(r, c) = cov6(r, c);
+          evPoints.push_back(poca);
+          evU.push_back(readoutPlane->getU());
+          evV.push_back(readoutPlane->getV());
+          evCovs.push_back(cov3);
 
           // Does the fitted central line cross the finite cylinder? With the
           // fit uncertainty it might not — a valid outcome, not an error.
           // exitFromCylinder returns a negative path length then.
-          const TVector3 fdir = rep->getDir(fittedAtPoca);
           const McTrack fittedLine{McPoint3D{poca.X(), poca.Y(), poca.Z()},
-                                   McPoint3D{fdir.X(), fdir.Y(), fdir.Z()}};
+                                   McPoint3D{fdir0.X(), fdir0.Y(), fdir0.Z()}};
           const CylinderExit fittedExit = exitFromCylinder(fittedLine);
 
           // Residual and pulls at the read-out plane (reasoning in
@@ -280,7 +308,8 @@ int main() {
           const TVector3 truePos(t.origin.x, t.origin.y, t.origin.z);
           const TVector3 trueDir(t.direction.x, t.direction.y, t.direction.z);
 
-          std::cout << "event " << ev << " track " << i << ": hits " << hits.size()
+          std::cout << "event " << ev << " track " << i << ": p " << t.momMag
+                    << " GeV/c, hits " << hits.size()
                     << ", exit " << (exit.throughEndCap ? "endcap" : "lateral") << " "
                     << exit.pathLength << " cm, chi2/ndf " << status->getChi2() << "/"
                     << status->getNdf() << ", pVal " << status->getPVal()
@@ -297,6 +326,40 @@ int main() {
                   << e.what() << ")\n";
       }
     }
+
+    // Vertex fit for this event from the fitted tracks' POCA data
+    // (see vertex.h; GFRave is not available in the current image). The
+    // vertex residual/pull is taken with respect to the true vertex.
+    if (!evPoints.empty()) {
+      const VertexFitResult vtx = fitVertexSimple(evPoints, evU, evV, evCovs);
+      if (vtx.valid) {
+        ++numVertexFits;
+        const TVector3 trueVertex(vertex.x, vertex.y, vertex.z);
+        const TVector3 res = vtx.position - trueVertex;
+        std::cout << "event " << ev << " vertex (" << nTracks << " tracks): fitted ("
+                  << vtx.position.X() << ", " << vtx.position.Y() << ", "
+                  << vtx.position.Z() << "), true (" << trueVertex.X() << ", "
+                  << trueVertex.Y() << ", " << trueVertex.Z() << "), residual ("
+                  << res.X() << ", " << res.Y() << ", " << res.Z() << ") cm";
+        // Vertex pulls only for events with >= 2 tracks (for a single track
+        // the vertex degenerates to the POCA, which is unstable along the
+        // track direction, e.g. for tracks nearly parallel to the Z axis)
+        // and only if the covariance diagonal is positive (guards against
+        // numerically ill-conditioned fits).
+        if (nTracks >= 2 && vtx.cov(0, 0) > 0.0 && vtx.cov(1, 1) > 0.0 &&
+            vtx.cov(2, 2) > 0.0) {
+          const double pullX = res.X() / std::sqrt(vtx.cov(0, 0));
+          const double pullY = res.Y() / std::sqrt(vtx.cov(1, 1));
+          const double pullZ = res.Z() / std::sqrt(vtx.cov(2, 2));
+          vtxPullsX.push_back(pullX);
+          vtxPullsY.push_back(pullY);
+          vtxPullsZ.push_back(pullZ);
+          std::cout << ", pulls (" << pullX << ", " << pullY << ", " << pullZ
+                    << ")";
+        }
+        std::cout << "\n";
+      }
+    }
   }
 
   std::cout << "\nTracks total: " << numTracksTotal
@@ -311,11 +374,19 @@ int main() {
   TH1D hResV("hResV", "Residual at read-out plane (V);residual [cm];tracks", 100, -0.5, 0.5);
   TH1D hPullU("hPullU", "Pull at read-out plane (U);pull;tracks", 100, -5.0, 5.0);
   TH1D hPullV("hPullV", "Pull at read-out plane (V);pull;tracks", 100, -5.0, 5.0);
+  TH1D hVtxPullX("hVtxPullX", "Vertex pull (x);pull;events", 100, -5.0, 5.0);
+  TH1D hVtxPullY("hVtxPullY", "Vertex pull (y);pull;events", 100, -5.0, 5.0);
+  TH1D hVtxPullZ("hVtxPullZ", "Vertex pull (z);pull;events", 100, -5.0, 5.0);
   for (std::size_t k = 0; k < residualsU.size(); ++k) {
     hResU.Fill(residualsU[k]);
     hResV.Fill(residualsV[k]);
     hPullU.Fill(pullsU[k]);
     hPullV.Fill(pullsV[k]);
+  }
+  for (std::size_t k = 0; k < vtxPullsX.size(); ++k) {
+    hVtxPullX.Fill(vtxPullsX[k]);
+    hVtxPullY.Fill(vtxPullsY[k]);
+    hVtxPullZ.Fill(vtxPullsZ[k]);
   }
 
   double pValMean = 0.0;
@@ -328,7 +399,11 @@ int main() {
             << " cm, entries " << hResV.GetEntries() << "\n"
             << "Pull U:     mean " << hPullU.GetMean() << ", RMS " << hPullU.GetRMS() << "\n"
             << "Pull V:     mean " << hPullV.GetMean() << ", RMS " << hPullV.GetRMS() << "\n"
-            << "p-value:    mean " << pValMean << " (expect ~0.5 if flat)\n";
+            << "p-value:    mean " << pValMean << " (expect ~0.5 if flat)\n"
+            << "Vertex fits: " << numVertexFits << " (pulls from events with >= 2 tracks: "
+            << hVtxPullX.GetEntries() << "), vertex pull RMS (x/y/z): "
+            << hVtxPullX.GetRMS() << " / " << hVtxPullY.GetRMS() << " / "
+            << hVtxPullZ.GetRMS() << " (expect ~1)\n";
 
   gROOT->SetBatch(kTRUE);
   {
@@ -355,7 +430,22 @@ int main() {
     pullCanvas.SaveAs("pulls.png");
     pullCanvas.SaveAs("pulls.pdf");
   }
-  std::cout << "Wrote residuals.png/.pdf and pulls.png/.pdf\n";
+  {
+    TCanvas vtxCanvas("vtxCanvas", "Vertex pulls", 1200, 450);
+    vtxCanvas.Divide(3, 1);
+    vtxCanvas.cd(1);
+    hVtxPullX.SetLineColor(kBlue);
+    hVtxPullX.Draw();
+    vtxCanvas.cd(2);
+    hVtxPullY.SetLineColor(kRed);
+    hVtxPullY.Draw();
+    vtxCanvas.cd(3);
+    hVtxPullZ.SetLineColor(kGreen + 2);
+    hVtxPullZ.Draw();
+    vtxCanvas.SaveAs("vertex_pulls.png");
+    vtxCanvas.SaveAs("vertex_pulls.pdf");
+  }
+  std::cout << "Wrote residuals.png/.pdf, pulls.png/.pdf and vertex_pulls.png/.pdf\n";
 
   // Visualize the tracks: straight segments cut off after kTrackLength cm,
   // hits as markers, and a wireframe of the cylindrical target. A second,

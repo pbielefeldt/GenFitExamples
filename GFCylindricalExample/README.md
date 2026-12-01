@@ -92,6 +92,27 @@ With `kNumEvents = 200` (a run setting in main, chosen for statistics) the progr
 - The cylinder is drawn as a gray wireframe (two rims + longitudinal lines).
 - ROOT's native 3D rendering is unreliable in batch mode (e.g. inside a container), so a simple orthographic 3D → 2D projection (`projectTo2D`, view angles `kViewTheta`/`kViewPhi`) is done manually and everything is drawn as 2D `TGraph` lines in a `TMultiGraph`.
 
+## Findings at a Glance
+
+Measured with 200 events (325 tracks) in the `docker.io/pbielefeldt/genfit:02-03-00-2` image, B = 0:
+
+- 360/360 fits converge; 12/360 fitted tracks do not cross the cylinder (handled gracefully, not an error).
+- Residuals at the read-out planes: means ≈ 0, RMS ≈ 0.02 cm — centered and unskewed as expected.
+- Pulls: RMS 1.04 / 0.99 — width ≈ 1, so the fitted covariances are consistent.
+- p-value mean 0.482 (≈ 0.5, flat).
+- Shared-vertex events: 200 vertex fits, vertex pull RMS (x/y/z) = 0.96 / 1.02 / 1.03 over 98 multi-track events — consistent with width 1 (simple straight-line vertex fit; GFRave is not shipped in the current image, see docs/multi-track-events.md).
+- With B = 1.5 T: still 325/325 converge, pull RMS 1.005/1.003, p-value mean 0.512; residual U RMS grows to 0.032 cm because the straight-line MC truth is no longer exact in a field.
+
+## Documentation
+
+The `docs/` directory documents the individual decisions and outcomes:
+
+- `docs/track-seed.md` — why the fit is seeded from the first/last smeared hit, not from the MC truth.
+- `docs/readout-plane.md` — per-track read-out plane at the fitted POCA; the no-crossing case; read-out plane for future shared-vertex multi-track events.
+- `docs/magnetic-field.md` — `kBFieldZ` (default 0), caveats, and the B = 0 vs B = 1.5 T comparison.
+- `docs/multi-track-events.md` — current independent-track events; planned shared-vertex events with GFRave (incl. the uncorrelated-momenta caveat).
+- `docs/residuals-and-pulls.md` — residual/pull/p-value definitions, expectations, and measured results.
+
 ## Building
 
 ### Prerequisites

@@ -35,11 +35,12 @@ inline int randomNumTracksPerEvent(std::mt19937& rng) {
   return 4;
 }
 
-// A straight Monte-Carlo track: an emergence point (origin) and a direction.
-// The direction is always a unit vector (length 1).
+// A straight Monte-Carlo track: an emergence point (origin), a direction
+// (unit vector) and a momentum magnitude in GeV/c.
 struct McTrack {
   McPoint3D origin;
   McPoint3D direction;
+  double momMag = 1.0; // GeV/c
 };
 
 // Draw a random direction uniform in 4*pi (isotropic, all directions
@@ -57,10 +58,24 @@ inline McPoint3D randomDirection4Pi(std::mt19937& rng) {
   return McPoint3D{sinTheta * std::cos(phi), sinTheta * std::sin(phi), cosTheta};
 }
 
-// Draw a random track emerging from the cylinder: the origin is uniform in
-// the cylinder volume and the direction is uniform in 4*pi.
-inline McTrack randomTrackInCylinder(std::mt19937& rng) {
-  return McTrack{randomPointInCylinderVolume(rng), randomDirection4Pi(rng)};
+// Momentum magnitude range for generated tracks, in GeV/c.
+constexpr double kMomMin = 0.5;
+constexpr double kMomMax = 2.0;
+
+// Draw a random vertex point, uniform in the cylinder volume.
+inline McPoint3D randomVertexInCylinder(std::mt19937& rng) {
+  return randomPointInCylinderVolume(rng);
+}
+
+// Draw a random track emerging from a given vertex: direction uniform in
+// 4*pi, momentum magnitude uniform in [kMomMin, kMomMax] GeV/c.
+// Caveat: assuming uncorrelated random momenta for the products of one
+// collision is inherently unphysical — this is a simplification for the
+// test setup, not a physics model.
+inline McTrack randomTrackFromVertex(const McPoint3D& vertex,
+                                     std::mt19937& rng) {
+  std::uniform_real_distribution<double> momDist(kMomMin, kMomMax);
+  return McTrack{vertex, randomDirection4Pi(rng), momDist(rng)};
 }
 
 // The surface of the finite cylinder that a straight track leaves through.
