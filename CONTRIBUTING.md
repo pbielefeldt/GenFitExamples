@@ -24,12 +24,13 @@ passed in kGauss and the unit is stated at every use.
 
 ## Random numbers
 
-Use `std::mt19937` with a **fixed seed** (never a time/random seed) so runs are
-reproducible. Keep separate engines for truth generation and measurement
-smearing, so changing the smearing does not change the generated events.
-Note: the generated numbers depend on the C++ standard library
-implementation. (The older examples still use `TRandom3`; they are being
-aligned with this convention.)
+Use ROOT's `TRandom3` with a **fixed seed** (never 0, which seeds randomly) so
+runs are reproducible. Keep separate engines for truth generation and
+measurement smearing, so changing the smearing does not change the generated
+events. `TRandom3` (not `std::mt19937`) is the standard here: this is a
+GenFit/ROOT example suite, and the C++ standard distributions give different
+numbers per standard library implementation, which would undermine the quoted
+measurements.
 
 ## GenFit usage
 

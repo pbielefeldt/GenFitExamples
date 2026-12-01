@@ -10,15 +10,17 @@
 #   export GENFIT_INCDIR=${GENFIT}/../include/
 #   export LD_LIBRARY_PATH=${GENFIT}:${LD_LIBRARY_PATH}
 
+# HINTS (not PATHS) so that $GENFIT / $GENFIT_INCDIR take priority over any
+# system-wide GenFit installation.
 find_path(GENFIT_INCLUDE_DIR
     NAMES AbsTrackRep.h
-    PATHS $ENV{GENFIT_INCDIR}
+    HINTS $ENV{GENFIT_INCDIR}
     DOC "GenFit2 include directory"
 )
 
 find_library(GENFIT_LIBRARY
     NAMES genfit2
-    PATHS $ENV{GENFIT}
+    HINTS $ENV{GENFIT}
     DOC "GenFit2 library"
 )
 
