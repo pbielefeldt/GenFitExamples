@@ -60,7 +60,7 @@ Pull_{U/V} = Residual_{U/V} / sqrt(cov(3,3) / cov(4,4))
 ```
 The variances are the diagonal entries of the 5D fitted covariance in plane coordinates — identical to projecting the 6D position covariance onto the U/V axes (`u^T C u`), but the GenFit-native form.
 
-**Expectations:** residuals centered at 0; their width is the *track error at the plane* (≈ `SMEAR / sqrt(N)`, not `SMEAR` itself). Pulls centered at 0 with width 1 — independent of `SMEAR`, because the fitted covariance scales with the smearing.
+**Expectations:** residuals centered at 0; their width is the *track error at the plane*, not `SMEAR` itself. The read-out plane sits at the first hit — the edge of the measured track, where the lever arm is largest — so the error there is ≈ **2·`SMEAR`/sqrt(N)`** (measured σ ≈ 0.245 for `SMEAR = 0.5`, N = 15; near the track center ≈ `SMEAR`/sqrt(N)). Pulls centered at 0 with width 1 — independent of `SMEAR`, because the fitted covariance scales with the smearing.
 
 **p-value caveat at B = 0:** GenFit reports NDF = 2N − 5, but without a field q/p is unconstrained, so χ² really has 2N − 4 degrees of freedom; the p-value distribution is therefore not flat and its mean sits below 0.5 (expected, measured ≈ 0.46 at N = 15).
 
@@ -68,7 +68,8 @@ The variances are the diagonal entries of the 5D fitted covariance in plane coor
 
 - No detector geometry or material effects (vacuum world, `setNoEffects`): no multiple scattering or energy loss.
 - No magnetic field: tracks are straight lines.
-- Directions confined to a narrow cone around (1,1,1); U and V statistically identical by construction.
+- Directions confined to a narrow cone around (1,1,1). U and V are statistically identical because the smearing is isotropic, not because of the cone.
+- Small residual-V bias (≈ −0.007 cm, −6σ at 50 000 tracks = 3 % of the width, present in old and new code alike): the plane normal is built from the smeared first/last hit and `DetPlane(o, n)` orients U/V via `n.Orthogonal()`, so the first hit's noise picks the V direction while also pulling the fit. Likely fix: choose U/V independently of the hits.
 - Fit failures are counted, not analyzed further.
 
 ## **References**

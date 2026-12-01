@@ -22,10 +22,11 @@ GenFit2 does **not** require a predefined detector geometry for measurement plan
 
 ## Interpreting the Resulting Distributions
 
-- **Residuals** are centered near 0 (unbiased fit). Their **width is the track error at the plane, not `SMEAR`**: with N points of resolution `SMEAR` the fitted position error scales roughly as `SMEAR / sqrt(N)` (measured: σ ≈ 0.24 for `SMEAR = 0.5`, `N_POINTS = 15`). Increasing `N_POINTS` narrows the residuals; increasing `SMEAR` widens them proportionally.
+- **Residuals** are centered near 0 (unbiased fit). Their **width is the track error at the plane, not `SMEAR`**: the read-out plane sits at the first hit, i.e. at the *edge* of the measured track where the lever arm is largest, so the fitted position error there is ≈ **2·`SMEAR`/sqrt(N)** (measured: σ ≈ 0.245 for `SMEAR = 0.5`, `N_POINTS = 15`; near the track center it would be ≈ `SMEAR`/sqrt(N)). Increasing `N_POINTS` narrows the residuals; increasing `SMEAR` widens them proportionally.
 - **Pulls** should be centered at 0 with **width 1** — and the width does *not* change with `SMEAR`, because the fitted covariance scales with the smearing too. This validates the covariance propagation.
 - **p-values:** at B = 0 (this example) they are *not* flat: GenFit reports NDF = 2N − 5, but q/p is unconstrained without a field, so χ² really has 2N − 4 degrees of freedom and the p-value mean sits below 0.5 (measured ≈ 0.46 at `N_POINTS = 15`). Expected effect, see `CONTRIBUTING.md`.
-- U and V are statistically identical by construction (the direction is drawn from a narrow cone around (1,1,1)), so their distributions should match.
+- U and V are statistically identical because the smearing is **isotropic** (the same `SMEAR` per coordinate); the narrow direction cone around (1,1,1) does not enter that argument.
+- **Known small bias (caveat):** the residual-V mean is ≈ −0.007 cm (about −6σ at 50 000 tracks, i.e. 3 % of the width; invisible at 2000 tracks). It exists on both the old and the new code, so it is not a regression. Likely cause: the plane normal is built from the *smeared* first/last hit, and `DetPlane(o, n)` orients U/V via `n.Orthogonal()`, which switches on the smallest component of `n` — so the first hit's noise influences which way V points while also pulling the fit. Fixing U/V independently of the hits would test this.
 
 ## Building GFResidualExample
 

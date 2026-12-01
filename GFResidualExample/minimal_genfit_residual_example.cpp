@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <string>
 #include <vector>
 #include <memory>
 
@@ -249,22 +250,18 @@ int main() {
         h->SetLineWidth(2);
     };
 
-    // Canvases first, so the Gaussian fits are drawn on explicit canvases
-    // ("QL0": quiet, no drawing on an implicit canvas, L0 = no log-likelihood
-    // refinement issues on sparse bins).
+    // Canvases first, so the Gaussian fits are drawn on explicit canvases.
+    // Fit option "QL0": Q = quiet, L = likelihood method, 0 = do not draw the
+    // function (the canvas is drawn later, explicitly).
     TCanvas* c1 = new TCanvas("c1", "Residuals", 1200, 600);
     TCanvas* c2 = new TCanvas("c2", "Pulls", 1200, 600);
     c1->Divide(2, 1);
     c2->Divide(2, 1);
 
     // Fit the residual and pull histograms with a Gaussian
-    c1->cd(1);
     hResU->Fit("gaus", "QL0");
-    c1->cd(2);
     hResV->Fit("gaus", "QL0");
-    c2->cd(1);
     hPullU->Fit("gaus", "QL0");
-    c2->cd(2);
     hPullV->Fit("gaus", "QL0");
     TF1* fitResU = hResU->GetFunction("gaus");
     TF1* fitResV = hResV->GetFunction("gaus");
@@ -289,6 +286,32 @@ int main() {
     std::cout << "Residual U/V under+overflow: " << underOverflow(hResU) << " / "
               << underOverflow(hResV) << ", pull U/V: " << underOverflow(hPullU)
               << " / " << underOverflow(hPullV) << std::endl;
+
+    // Statistical checks — the exit code reflects them, so CTest is a real
+    // test, not a smoke test. Bands are several sigma wide at N_RUNS = 2000
+    // (RMS error of a pull width ~ 1/sqrt(2N) ~ 0.016).
+    int nFailedChecks = 0;
+    const auto checkStat = [&](bool ok, const std::string& what) {
+        if (!ok) {
+            ++nFailedChecks;
+            std::cout << "  CHECK FAILED: " << what << std::endl;
+        }
+    };
+    checkStat(n_failed == 0, "no failed fits");
+    checkStat(std::abs(hResU->GetMean()) < 4 * hResU->GetMeanError() &&
+                  std::abs(hResV->GetMean()) < 4 * hResV->GetMeanError(),
+              "residual means consistent with 0");
+    checkStat(hResU->GetRMS() > 0.5 * SMEAR / std::sqrt(N_POINTS) &&
+                  hResU->GetRMS() < 3.0 * SMEAR / std::sqrt(N_POINTS),
+              "residual U RMS in the expected band (~2*SMEAR/sqrt(N) at the plane)");
+    checkStat(std::abs(hPullU->GetMean()) < 0.1 && std::abs(hPullV->GetMean()) < 0.1,
+              "pull means ~ 0");
+    checkStat(hPullU->GetRMS() > 0.8 && hPullU->GetRMS() < 1.2 &&
+                  hPullV->GetRMS() > 0.8 && hPullV->GetRMS() < 1.2,
+              "pull RMS ~ 1 (fitted covariance consistent)");
+    checkStat(underOverflow(hResU) == 0 && underOverflow(hResV) == 0 &&
+                  underOverflow(hPullU) == 0 && underOverflow(hPullV) == 0,
+              "no under/overflow entries");
 
     // Beautify histograms and fit lines
     hResU->GetXaxis()->SetTitle("residual / unit lengths");
@@ -332,8 +355,6 @@ int main() {
 
     c2->SaveAs("pulls.png");
     c2->SaveAs("pulls.pdf");
-    c1->cd(1); c1->Modified(); c1->Update();
-    c2->cd(1); c2->Modified(); c2->Update();
 
     // Store all histograms in a ROOT file
     TFile fout("fit_results.root", "RECREATE");
@@ -349,6 +370,11 @@ int main() {
     hChi2NDF->Write();
     fout.Close();
 
-    return 0;
+    if (nFailedChecks == 0) {
+        std::cout << "ALL STATISTICAL CHECKS PASSED" << std::endl;
+        return 0;
+    }
+    std::cout << nFailedChecks << " STATISTICAL CHECKS FAILED" << std::endl;
+    return 1;
 }
 
