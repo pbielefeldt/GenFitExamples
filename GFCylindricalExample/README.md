@@ -59,7 +59,7 @@ Each generated track is converted into a GenFit2 track in `genfit_tracks.h`:
 
 ## Visualization
 
-`plot_tracks.h` draws the 25 tracks with ROOT and writes `tracks_cylinder.png` / `tracks_cylinder.pdf`, plus a zoomed view `tracks_cylinder_zoom.png` / `tracks_cylinder_zoom.pdf` (axis range ±12 cm) of the target region:
+`plot_tracks.h` draws the 25 tracks with ROOT and writes `tracks_cylinder.png` / `tracks_cylinder.pdf`:
 
 - Every track is a straight segment from its emergence point, cut off after `kTrackLength = 100 cm`, with its hits drawn as small dots in the track's color.
 - The cylinder is drawn as a gray wireframe (two rims + longitudinal lines).

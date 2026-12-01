@@ -170,13 +170,9 @@ int main() {
   }
 
   // Visualize the tracks: straight segments cut off after kTrackLength cm,
-  // hits as markers, and a wireframe of the cylindrical target. A second,
-  // zoomed plot shows the target region where the tracks emerge and the
-  // first hits lie.
+  // hits as markers, and a wireframe of the cylindrical target.
   drawTracks(tracks, allHits, "tracks_cylinder");
-  drawTracks(tracks, allHits, "tracks_cylinder_zoom", 12.0);
-  std::cout << "\nWrote visualization to tracks_cylinder.png / tracks_cylinder.pdf\n"
-            << "and a zoomed view to tracks_cylinder_zoom.png / tracks_cylinder_zoom.pdf\n";
+  std::cout << "\nWrote visualization to tracks_cylinder.png / tracks_cylinder.pdf\n";
 
   return EXIT_SUCCESS;
 }
