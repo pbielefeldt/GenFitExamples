@@ -24,6 +24,9 @@
 // truth is evaluated at the read-out plane in both plane modes:
 //   fixed plane: DetPlane((0,0,0), (1,0,0), (0,0,1))  -- x-z plane
 //   per-track:   extrapolateToLine(state, z axis); DetPlane(POCA, trackDir)
+// Tracks with |truthDir . planeNormal| < kMinCosIncidence are skipped: at a
+// fixed plane, near-parallel tracks are extrapolated over a huge lever arm
+// and their residuals measure that geometry, not the fit (pulls stay at 1).
 //
 // Run: ./GFDetPlaneExample   (exit code 0 = all checks passed)
 // The pure DetPlane algebra round-trips live in detplane_unit_tests.cpp
@@ -66,6 +69,16 @@ constexpr double TOL_LOOSE = 1e-6; // after real genfit extrapolation
 constexpr double SMEAR = 0.05;     // cm, hit position resolution
 constexpr int N_POINTS = 15;       // hits per track
 constexpr int N_RUNS = 2000;       // tracks per plane mode
+// Incidence-angle cut: require |truthDir . planeNormal| >= kMinCosIncidence.
+// Only the fixed-plane mode is affected (in POCA mode the plane is built
+// perpendicular to the track, so |dir . n| = 1 by construction). A track
+// nearly parallel to a fixed read-out plane is extrapolated over a very long
+// lever arm to reach the plane, and the residual there is dominated by that
+// lever arm, not by the fit quality — real geometry, not a fit error (the
+// pulls stay at width 1, because the fitted covariance includes the same
+// lever arm). Without the cut, the residual mean/RMS at a fixed plane would
+// measure the tail of this geometry effect, not the reconstruction.
+constexpr double kMinCosIncidence = 0.3;
 
 int nChecks = 0;
 int nFailed = 0;
@@ -137,7 +150,7 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
     TH1D hResV("hResV", "residual V / cm", 200, -0.5, 0.5);
     TH1D hPullU("hPullU", "pull U", 100, -6, 6);
     TH1D hPullV("hPullV", "pull V", 100, -6, 6);
-    int nUsed = 0, nFailedFits = 0, nSkipped = 0;
+    int nUsed = 0, nFailedFits = 0, nSkipped = 0, nSkippedAngle = 0;
 
     for (int i = 0; i < N_RUNS; ++i) {
         // --- MC truth: straight line in lab X/Y/Z ---
@@ -203,8 +216,13 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
                 readoutPlane = genfit::SharedPlanePtr(
                     new genfit::DetPlane(TVector3(0, 0, 0), TVector3(1, 0, 0), TVector3(0, 0, 1)));
             }
-            if (std::abs(refDir.Dot(readoutPlane->getNormal())) < 1e-10) {
+            const double cosIncidence = std::abs(refDir.Dot(readoutPlane->getNormal()));
+            if (cosIncidence < 1e-10) {
                 ++nSkipped; // truth parallel to plane
+                continue;
+            }
+            if (cosIncidence < kMinCosIncidence) {
+                ++nSkippedAngle; // nearly parallel: long lever arm to the plane
                 continue;
             }
             rep->extrapolateToPlane(fitted, readoutPlane);
@@ -236,7 +254,9 @@ void testEndToEnd(TRandom3& rnd, bool pocaMode) {
       return h.GetBinContent(0) + h.GetBinContent(h.GetNbinsX() + 1);
     };
     std::cout << "  " << lbl << ": " << nUsed << " tracks used, " << nFailedFits
-              << " fits failed, " << nSkipped << " skipped, res U/V under+overflow "
+              << " fits failed, " << nSkipped << " skipped, " << nSkippedAngle
+              << " skipped by the |dir.n| >= " << kMinCosIncidence
+              << " incidence cut, res U/V under+overflow "
               << underOverflow(hResU) << " / " << underOverflow(hResV)
               << ", pull U/V " << underOverflow(hPullU) << " / " << underOverflow(hPullV)
               << std::endl;
